@@ -1054,6 +1054,15 @@ static bool linker_setup(const char ***args_ref, const char **files_to_link, int
 			{
 				error_exit("Linking is not supported for unknown OS.");
 			}
+			if (linker_type == LINKER_CC)
+			{
+				// Without libc, the C compiler must not add its crt, libc or runtime.
+				add_plain_arg("-nostdlib");
+				if (arch_is_wasm(compiler.platform.arch) && !is_dylib && compiler.build.no_entry)
+				{
+					add_plain_arg("-Wl,--no-entry");
+				}
+			}
 			break;
 		case OS_TYPE_NONE:
 			break;

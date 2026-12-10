@@ -19,20 +19,35 @@ static void c_emit_const_expr(GenContext *c, CValue *value, Expr *expr)
 		Type *elem_t = (init->type && init->type->type_kind == TYPE_ARRAY && init->type->array.base) ? c_safe_type_lower(init->type->array.base) : (t->array.base ? c_safe_type_lower(t->array.base) : type_void);
 		ArrayIndex count = (init->type && init->type->type_kind == TYPE_ARRAY) ? init->type->array.len : 0;
 		VariableId arr_var = c_emit_alloca_array(c, elem_t, count > 0 ? count : 1);
-		ConstInitializer **elements = init->kind == CONST_INIT_ARRAY_FULL ? init->init_array_full : (init->kind == CONST_INIT_ARRAY ? init->init_array.elements : NULL);
-		ArrayIndex el_count = (init->kind == CONST_INIT_ARRAY_FULL) ? count : (elements ? vec_size(elements) : 0);
-		for (ArrayIndex i = 0; i < el_count; i++)
+		// The backing array is copied from a static const table, not stored element by element.
+		if (count > 0 && const_init_local_init_may_be_global(init) && !c_const_init_needs_stores(init))
 		{
-			ArrayIndex index = i;
-			ConstInitializer *el = elements[i];
-			if (init->kind == CONST_INIT_ARRAY && el->kind == CONST_INIT_ARRAY_VALUE)
-			{
-				index = el->init_array_value.index;
-				el = el->init_array_value.element;
-			}
-			PRINTF("___var_%d[%lld] = (%s)", arr_var, (long long)index, c_type_name(c, elem_t));
-			c_emit_const_initializer_rec(c, el);
+			Type *arr_t = c_safe_type_lower(init->type);
+			c_emit_type_forward_decl(c, arr_t);
+			const char *arr_name = c_type_name(c, arr_t);
+			int table            = c_create_variable(c);
+			PRINTF("static const %s ___const_%d = ", arr_name, table);
+			c_emit_const_initializer_rec(c, init);
 			PRINT(";\n");
+			PRINTF("__c3_memcpy(___var_%d, &___const_%d, sizeof(%s));\n", arr_var, table, arr_name);
+		}
+		else
+		{
+			ConstInitializer **elements = init->kind == CONST_INIT_ARRAY_FULL ? init->init_array_full : (init->kind == CONST_INIT_ARRAY ? init->init_array.elements : NULL);
+			ArrayIndex el_count = (init->kind == CONST_INIT_ARRAY_FULL) ? count : (elements ? vec_size(elements) : 0);
+			for (ArrayIndex i = 0; i < el_count; i++)
+			{
+				ArrayIndex index = i;
+				ConstInitializer *el = elements[i];
+				if (init->kind == CONST_INIT_ARRAY && el->kind == CONST_INIT_ARRAY_VALUE)
+				{
+					index = el->init_array_value.index;
+					el = el->init_array_value.element;
+				}
+				PRINTF("___var_%d[%lld] = (%s)", arr_var, (long long)index, c_type_name(c, elem_t));
+				c_emit_const_initializer_rec(c, el);
+				PRINT(";\n");
+			}
 		}
 		PRINTF("%s ___var_%d = (%s){ .ptr = ___var_%d, .len = %lld };\n", tname, temp, tname, arr_var, (long long)count);
 		return;

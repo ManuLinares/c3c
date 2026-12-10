@@ -1,0 +1,24 @@
+module const_slice_table;
+extern fn void use(String[] s);
+extern fn void use_int(int[] s);
+
+fn void full() @export
+{
+	String[] s = { "a", "b", "c" };
+	use(s);
+}
+
+fn void sparse() @export
+{
+	int[] x = { [1] = 5, [3] = 7 };
+	use_int(x);
+}
+
+/* #expect: const_slice_table.c
+
+void const_slice_table__full(void) {
+static const __c3_array___c3_slice_uint8_t_3 ___const_4 = { { { .ptr = (void*)"a", .len = 1 }, { .ptr = (void*)"b", .len = 1 }, { .ptr = (void*)"c", .len = 1 } } };
+__c3_memcpy(___var_3, &___const_4, sizeof(__c3_array___c3_slice_uint8_t_3));
+void const_slice_table__sparse(void) {
+static const __c3_array_int32_t_4 ___const_9 = { { [1] = 5LL, [3] = 7LL } };
+__c3_memcpy(___var_8, &___const_9, sizeof(__c3_array_int32_t_4));

@@ -18,12 +18,12 @@ void c_emit_local_decl(GenContext *c, Decl *decl, CValue *value)
 			const char *gname = c_get_decl_name(decl);
 			if (value->type->type_kind == TYPE_ARRAY)
 			{
-				PRINTF("%s ___var_%d;\n", c_type_name(c, value->type), value->var);
+				PRINTF(C_TEMP "%s ___var_%d;\n", c_type_name(c, value->type), value->var);
 				PRINTF("__c3_memcpy(&___var_%d, &%s, sizeof(%s));\n", value->var, gname, gname);
 			}
 			else
 			{
-				PRINTF("%s ___var_%d = %s;\n", c_type_name(c, value->type), value->var, gname);
+				PRINTF(C_TEMP "%s ___var_%d = %s;\n", c_type_name(c, value->type), value->var, gname);
 			}
 		}
 		return;
@@ -568,7 +568,7 @@ static void c_emit_block_exit_return(GenContext *c, Ast *stmt)
 	if (!error && stmt->return_stmt.cleanup_catch)
 	{
 		error = str_printf("___var_%d", c_create_variable(c));
-		PRINTF("c3fault_t %s = NULL;\n", error);
+		PRINTF(C_TEMP "c3fault_t %s = NULL;\n", error);
 	}
 
 	CCatch saved    = c->catch;
@@ -634,7 +634,7 @@ static void c_emit_return(GenContext *c, Ast *stmt)
 		err_label = c_create_label(c);
 		int e     = c_create_variable(c);
 		err       = str_printf("___var_%d", e);
-		PRINTF("c3fault_t %s = NULL;\n", err);
+		PRINTF(C_TEMP "c3fault_t %s = NULL;\n", err);
 		c->catch = (CCatch){ err_label, err };
 	}
 

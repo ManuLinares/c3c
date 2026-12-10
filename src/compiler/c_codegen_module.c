@@ -646,7 +646,7 @@ void c_emit_const_stores(GenContext *c, const char *lvalue, ConstInitializer *in
 				// The value is built in a variable of its type and copied in.
 				const char *mtn = c_type_name(c, member->type);
 				int copy        = c_create_variable(c);
-				PRINTF("%s ___var_%d;\n__c3_memset(&___var_%d, 0, sizeof(%s));\n", mtn, copy, copy, mtn);
+				PRINTF(C_TEMP "%s ___var_%d;\n__c3_memset(&___var_%d, 0, sizeof(%s));\n", mtn, copy, copy, mtn);
 				c_emit_const_stores(c, str_printf("___var_%d", copy), values[i]);
 				PRINTF("__c3_memcpy(&%s, &___var_%d, sizeof(%s));\n", field, copy, mtn);
 			}

@@ -42,6 +42,13 @@
 #define __c3_aligned(n) __attribute__((aligned(n)))
 #endif
 
+// Compiler temporaries get no debug variable, as in LLVM. gcc and cl.exe have no such attribute.
+#if defined(__clang__)
+#define __c3_nodebug __attribute__((nodebug))
+#else
+#define __c3_nodebug
+#endif
+
 // Runtime definitions are emitted by every C3 link unit (program, static or dynamic library), so duplicates must
 // merge, like LLVM's linkonce. `__c3_linkonce` is for data, `__c3_weak_fn` for functions. cl.exe has no weak functions,
 // but emits an inline function as a pick-any COMDAT: the weak_odr LLVM gives every weak function on Windows.

@@ -159,6 +159,8 @@ void c_print(GenContext *c, const char *str);
 // With debug info, maps the C that follows to `loc` (c_write_mapped_lines); C_LINE_RESET returns to the C file.
 void c_emit_line(GenContext *c, SourceLocId loc);
 #define C_LINE_RESET "#line __c3_reset__\n"
+// Starts the declaration of a compiler temporary: no debug variable (__c3_nodebug).
+#define C_TEMP "__c3_nodebug "
 void c_printf(GenContext *c, const char *fmt, ...);
 
 /* Module & Utility */

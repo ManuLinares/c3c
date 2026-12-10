@@ -247,12 +247,12 @@ void c_value_rvalue(GenContext *c, CValue *val)
 
 	if (c_type_is_aggregate(t))
 	{
-		PRINTF("%s ___var_%d;\n", tname, temp);
+		PRINTF(C_TEMP "%s ___var_%d;\n", tname, temp);
 		PRINTF("__c3_memcpy(&___var_%d, (void*)___var_%d, sizeof(%s));\n", temp, val->var, tname);
 	}
 	else
 	{
-		PRINTF("%s ___var_%d = *(%s*)___var_%d;\n", tname, temp, tname, val->var);
+		PRINTF(C_TEMP "%s ___var_%d = *(%s*)___var_%d;\n", tname, temp, tname, val->var);
 	}
 	val->var  = temp;
 	val->kind = CV_VALUE;
@@ -283,7 +283,7 @@ void c_emit_lanewise(GenContext *c, int result_var, Type *result_type, const cha
 	for (int i = 0; i < arg_count; i++) c_value_rvalue(c, &args[i]);
 	int len = (int)result_type->array.len;
 	ASSERT(c_type_is_vec_or_arr(result_type) && len > 0);
-	PRINTF("%s ___var_%d;\n", c_type_name(c, result_type), result_var);
+	PRINTF(C_TEMP "%s ___var_%d;\n", c_type_name(c, result_type), result_var);
 	for (int k = 0; k < len; k++)
 	{
 		scratch_buffer_push();
@@ -337,7 +337,7 @@ void c_emit_label(GenContext *c, int label_id)
 void c_emit_var_zero_init(GenContext *c, VariableId var_id, Type *type)
 {
 	const char *tname = c_type_name(c, type);
-	PRINTF("%s ___var_%d = %s;\n", tname, var_id, c_type_zero_literal(type));
+	PRINTF(C_TEMP "%s ___var_%d = %s;\n", tname, var_id, c_type_zero_literal(type));
 }
 
 // Store `src` into the C lvalue `dst`. Sema makes every conversion explicit, so the source has the destination's
@@ -527,12 +527,13 @@ static void c_emit_local_var_declaration(GenContext *c, CLocalVar *lv)
 	c_emit_type_forward_decl(c, vt);
 	const char *tname     = c_type_name(c, vt);
 	const char *align_str = c_align_attr_str(lv->decl, vt);
+	const char *temp      = lv->decl ? "" : C_TEMP;
 	if (lv->alloca_count > 0)
 	{
-		PRINTF("\t%s%s ___var_%d[%lld] = {0};\n", align_str, tname, lv->id, (long long)lv->alloca_count);
+		PRINTF("\t%s%s%s ___var_%d[%lld] = {0};\n", temp, align_str, tname, lv->id, (long long)lv->alloca_count);
 		return;
 	}
-	PRINTF("\t%s%s ___var_%d = %s;\n", align_str, tname, lv->id, c_type_zero_literal(vt));
+	PRINTF("\t%s%s%s ___var_%d = %s;\n", temp, align_str, tname, lv->id, c_type_zero_literal(vt));
 }
 
 // The locals not declared in place (c_declare_local_here), at the top of the function.

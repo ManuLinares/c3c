@@ -334,7 +334,7 @@ const char *c_emit_bitstruct_container(GenContext *c, Expr *parent_expr, Decl *m
 			}
 		}
 		const char *c_tname = c_type_name(c, c_type);
-		PRINTF("%s* ___var_%d = (%s*)&((*((%s*)___var_%d))",
+		PRINTF(C_TEMP "%s* ___var_%d = (%s*)&((*((%s*)___var_%d))",
 		       c_tname, temp_ptr, c_tname, c_type_name(c, parent_type), parent_addr.var);
 		PRINTF("%s);\n", c_member_path_str(parent_decl, indices, depth - 1));
 		*out_container_var = temp_ptr;
@@ -369,7 +369,7 @@ const char *c_emit_bitstruct_container(GenContext *c, Expr *parent_expr, Decl *m
 		}
 	}
 	const char *c_tname = c_type_name(c, c_type);
-	PRINTF("%s* ___var_%d = (%s*)___var_%d;\n", c_tname, temp_ptr, c_tname, parent_addr.var);
+	PRINTF(C_TEMP "%s* ___var_%d = (%s*)___var_%d;\n", c_tname, temp_ptr, c_tname, parent_addr.var);
 	*out_container_var = temp_ptr;
 	if (out_bitstruct_decl)
 	{
@@ -389,21 +389,21 @@ static AlignSize c_emit_struct_member_addr(GenContext *c, const char *tname, int
 	{
 		if (member && member->decl_kind == DECL_FUNC)
 		{
-			PRINTF("%s ___var_%d = (%s)&%s;\n", tname, temp, tname, c_decl_ref(c, member));
+			PRINTF(C_TEMP "%s ___var_%d = (%s)&%s;\n", tname, temp, tname, c_decl_ref(c, member));
 			return 0;
 		}
-		PRINTF("%s ___var_%d = (%s)___var_%d;\n", tname, temp, tname, ptr_var);
+		PRINTF(C_TEMP "%s ___var_%d = (%s)___var_%d;\n", tname, temp, tname, ptr_var);
 		return member && parent_align < c_type_alignment(member->type) ? parent_align : 0;
 	}
 	AlignSize offset = decl_find_member_offset(parent_decl, member);
 	if (parent_align || c_struct_is_packed(parent_decl))
 	{
 		// Through a misaligned struct pointer even `&p->m` is undefined, and a packed struct may keep members as bytes.
-		PRINTF("%s ___var_%d = (%s)((uint8_t*)___var_%d + %u);\n", tname, temp, tname, ptr_var, offset);
+		PRINTF(C_TEMP "%s ___var_%d = (%s)((uint8_t*)___var_%d + %u);\n", tname, temp, tname, ptr_var, offset);
 	}
 	else
 	{
-		PRINTF("%s ___var_%d = (%s)&((*((%s*)___var_%d))", tname, temp, tname, c_type_name(c, struct_type), ptr_var);
+		PRINTF(C_TEMP "%s ___var_%d = (%s)&((*((%s*)___var_%d))", tname, temp, tname, c_type_name(c, struct_type), ptr_var);
 		PRINTF("%s);\n", c_member_path_str(parent_decl, indices, depth));
 	}
 	AlignSize align = type_min_alignment(offset, parent_align ? parent_align : type_abi_alignment(struct_type));
@@ -423,16 +423,16 @@ static void c_emit_enum_assoc_access(GenContext *c, Decl *enum_decl, Decl *membe
 	                          : str_printf("(size_t)___var_%d", parent_val.var);
 	if (is_addr)
 	{
-		PRINTF("%s ___var_%d = (%s)&%s[%s];\n", tname, temp, tname, arr_name, idx_str);
+		PRINTF(C_TEMP "%s ___var_%d = (%s)&%s[%s];\n", tname, temp, tname, arr_name, idx_str);
 		return;
 	}
 	if (c_type_is_aggregate(target_type))
 	{
-		PRINTF("%s ___var_%d;\n", tname, temp);
+		PRINTF(C_TEMP "%s ___var_%d;\n", tname, temp);
 		PRINTF("__c3_memcpy(&___var_%d, &%s[%s], sizeof(%s));\n", temp, arr_name, idx_str, tname);
 		return;
 	}
-	PRINTF("%s ___var_%d = (%s)%s[%s];\n", tname, temp, tname, arr_name, idx_str);
+	PRINTF(C_TEMP "%s ___var_%d = (%s)%s[%s];\n", tname, temp, tname, arr_name, idx_str);
 }
 
 // Panic unless 0 <= index < len, where `len` is a C expression.
@@ -503,7 +503,7 @@ static void c_emit_lvalue_addr_of(GenContext *c, Expr *expr, CValue *out_val, Ty
 
 	if (!expr)
 	{
-		PRINTF("%s ___var_%d = NULL;\n", tname, temp);
+		PRINTF(C_TEMP "%s ___var_%d = NULL;\n", tname, temp);
 		return;
 	}
 	if (expr->expr_kind == EXPR_RECAST || expr->expr_kind == EXPR_ADDR_CONVERSION || expr->expr_kind == EXPR_RVALUE)
@@ -524,11 +524,11 @@ static void c_emit_lvalue_addr_of(GenContext *c, Expr *expr, CValue *out_val, Ty
 		if (ptr_val.var != 0)
 		{
 			c_emit_deref_check(c, expr, ptr_val.var);
-			PRINTF("%s ___var_%d = (%s)___var_%d;\n", tname, temp, tname, ptr_val.var);
+			PRINTF(C_TEMP "%s ___var_%d = (%s)___var_%d;\n", tname, temp, tname, ptr_val.var);
 		}
 		else
 		{
-			PRINTF("%s ___var_%d = NULL;\n", tname, temp);
+			PRINTF(C_TEMP "%s ___var_%d = NULL;\n", tname, temp);
 		}
 		return;
 	}
@@ -544,13 +544,13 @@ static void c_emit_lvalue_addr_of(GenContext *c, Expr *expr, CValue *out_val, Ty
 			}
 			if (d->decl_kind == DECL_FUNC)
 			{
-				PRINTF("%s ___var_%d = (%s)&%s;\n", tname, temp, tname, c_decl_ref(c, d));
+				PRINTF(C_TEMP "%s ___var_%d = (%s)&%s;\n", tname, temp, tname, c_decl_ref(c, d));
 				return;
 			}
 			// An optional variable is only assigned directly, so taking its address reads it.
 			const char *fault = IS_OPTIONAL(expr) ? c_ident_read_fault_ref(c, d) : NULL;
 			if (fault) c_emit_jump_to_optional_exit(c, fault);
-			PRINTF("%s ___var_%d = (%s)&%s;\n", tname, temp, tname, c_decl_lvalue_str(c, d));
+			PRINTF(C_TEMP "%s ___var_%d = (%s)&%s;\n", tname, temp, tname, c_decl_lvalue_str(c, d));
 			return;
 		}
 	}
@@ -594,11 +594,11 @@ static void c_emit_lvalue_addr_of(GenContext *c, Expr *expr, CValue *out_val, Ty
 				{
 					c_emit_dynamic_dispatcher(c, member);
 					const char *disp_resolver = c_intern(str_printf("__c3_dyn_resolve_%s", c_get_decl_name(member)));
-					PRINTF("%s ___var_%d = (%s)%s((c3typeid_t)(((__c3_any__*)___var_%d)->typeid));\n", tname, temp, tname, disp_resolver, parent_val.var);
+					PRINTF(C_TEMP "%s ___var_%d = (%s)%s((c3typeid_t)(((__c3_any__*)___var_%d)->typeid));\n", tname, temp, tname, disp_resolver, parent_val.var);
 					return;
 				}
 				const char *fname = (member && member->name && (strcmp(member->name, "typeid") == 0 || strcmp(member->name, "type") == 0)) ? "typeid" : "ptr";
-				PRINTF("%s ___var_%d = (%s)&(((__c3_any__*)___var_%d)->%s);\n", tname, temp, tname, parent_val.var, fname);
+				PRINTF(C_TEMP "%s ___var_%d = (%s)&(((__c3_any__*)___var_%d)->%s);\n", tname, temp, tname, parent_val.var, fname);
 				return;
 			}
 			out_val->align = c_emit_struct_member_addr(c, tname, temp, base_struct_type, parent_val.var, member, 0);
@@ -613,11 +613,11 @@ static void c_emit_lvalue_addr_of(GenContext *c, Expr *expr, CValue *out_val, Ty
 
 			if (member && member->decl_kind == DECL_FUNC)
 			{
-				PRINTF("%s ___var_%d = (%s)&%s;\n", tname, temp, tname, c_decl_ref(c, member));
+				PRINTF(C_TEMP "%s ___var_%d = (%s)&%s;\n", tname, temp, tname, c_decl_ref(c, member));
 				return;
 			}
 			const char *fname = (member && member->name && strcmp(member->name, "len") == 0) ? "len" : "ptr";
-			PRINTF("%s ___var_%d = (%s)&(___var_%d.%s);\n", tname, temp, tname, parent_val.var, fname);
+			PRINTF(C_TEMP "%s ___var_%d = (%s)&(___var_%d.%s);\n", tname, temp, tname, parent_val.var, fname);
 			return;
 		}
 		if (c_type_is_any(parent_type))
@@ -631,11 +631,11 @@ static void c_emit_lvalue_addr_of(GenContext *c, Expr *expr, CValue *out_val, Ty
 			{
 				c_emit_dynamic_dispatcher(c, member);
 				const char *disp_resolver = c_intern(str_printf("__c3_dyn_resolve_%s", c_get_decl_name(member)));
-				PRINTF("%s ___var_%d = (%s)%s((c3typeid_t)___var_%d.typeid);\n", tname, temp, tname, disp_resolver, parent_val.var);
+				PRINTF(C_TEMP "%s ___var_%d = (%s)%s((c3typeid_t)___var_%d.typeid);\n", tname, temp, tname, disp_resolver, parent_val.var);
 				return;
 			}
 			const char *fname = (member && member->name && (strcmp(member->name, "typeid") == 0 || strcmp(member->name, "type") == 0)) ? "typeid" : "ptr";
-			PRINTF("%s ___var_%d = (%s)&(___var_%d.%s);\n", tname, temp, tname, parent_val.var, fname);
+			PRINTF(C_TEMP "%s ___var_%d = (%s)&(___var_%d.%s);\n", tname, temp, tname, parent_val.var, fname);
 			return;
 		}
 		CValue parent_addr = {0};
@@ -713,7 +713,7 @@ static void c_emit_lvalue_addr_of(GenContext *c, Expr *expr, CValue *out_val, Ty
 			Type *index_type = c_safe_type_lower(index_val.type);
 			const char *iname = c_type_name(c, index_type);
 			int from_end      = c_emit_temp_var(c, NULL, index_type);
-			PRINTF("%s ___var_%d = (%s)(%s) - ___var_%d;\n", iname, from_end, iname, len, index_val.var);
+			PRINTF(C_TEMP "%s ___var_%d = (%s)(%s) - ___var_%d;\n", iname, from_end, iname, len, index_val.var);
 			index_val.var = from_end;
 		}
 		if (is_safe && len)
@@ -723,11 +723,11 @@ static void c_emit_lvalue_addr_of(GenContext *c, Expr *expr, CValue *out_val, Ty
 		if (parent_align && parent_align < c_type_alignment(parent_type->array.base))
 		{
 			out_val->align = parent_align;
-			PRINTF("%s ___var_%d = (%s)((uint8_t*)___var_%d + ___var_%d * sizeof(%s));\n", tname, temp, tname,
+			PRINTF(C_TEMP "%s ___var_%d = (%s)((uint8_t*)___var_%d + ___var_%d * sizeof(%s));\n", tname, temp, tname,
 			       parent_addr_var, index_val.var, c_type_name(c, parent_type->array.base));
 			return;
 		}
-		PRINTF("%s ___var_%d = (%s)&(%s[___var_%d]);\n", tname, temp, tname, base, index_val.var);
+		PRINTF(C_TEMP "%s ___var_%d = (%s)&(%s[___var_%d]);\n", tname, temp, tname, base, index_val.var);
 		return;
 	}
 
@@ -737,17 +737,17 @@ static void c_emit_lvalue_addr_of(GenContext *c, Expr *expr, CValue *out_val, Ty
 	{
 		if (inner_val.kind == CV_ADDRESS)
 		{
-			PRINTF("%s ___var_%d = (%s)___var_%d;\n", tname, temp, tname, inner_val.var);
+			PRINTF(C_TEMP "%s ___var_%d = (%s)___var_%d;\n", tname, temp, tname, inner_val.var);
 		}
 		else
 		{
 			c_value_addr(c, &inner_val);
-			PRINTF("%s ___var_%d = (%s)&___var_%d;\n", tname, temp, tname, inner_val.var);
+			PRINTF(C_TEMP "%s ___var_%d = (%s)&___var_%d;\n", tname, temp, tname, inner_val.var);
 		}
 	}
 	else
 	{
-		PRINTF("%s ___var_%d = NULL;\n", tname, temp);
+		PRINTF(C_TEMP "%s ___var_%d = NULL;\n", tname, temp);
 	}
 }
 
@@ -849,15 +849,15 @@ void c_emit_lvalue_read(GenContext *c, Expr *expr, CValue *out_val, Type *target
 					const char *tid = (parent_type->type_kind == TYPE_POINTER)
 					                      ? str_printf("((__c3_any__*)___var_%d)->typeid", parent_val.var)
 					                      : str_printf("___var_%d.typeid", parent_val.var);
-					PRINTF("%s ___var_%d = (%s)%s((c3typeid_t)%s);\n", tname, temp, tname, disp_resolver, tid);
+					PRINTF(C_TEMP "%s ___var_%d = (%s)%s((c3typeid_t)%s);\n", tname, temp, tname, disp_resolver, tid);
 				}
 				else
 				{
-					PRINTF("%s ___var_%d = NULL;\n", tname, temp);
+					PRINTF(C_TEMP "%s ___var_%d = NULL;\n", tname, temp);
 				}
 				return;
 			}
-			PRINTF("%s ___var_%d = (%s)&%s;\n", tname, temp, tname, c_decl_ref(c, member));
+			PRINTF(C_TEMP "%s ___var_%d = (%s)&%s;\n", tname, temp, tname, c_decl_ref(c, member));
 			return;
 		}
 	}
@@ -865,7 +865,7 @@ void c_emit_lvalue_read(GenContext *c, Expr *expr, CValue *out_val, Type *target
 	CValue addr_val = {0};
 	c_emit_lvalue_addr(c, expr, &addr_val, type_get_ptr(target_type));
 
-	PRINTF("%s ___var_%d;\n", tname, temp);
+	PRINTF(C_TEMP "%s ___var_%d;\n", tname, temp);
 	if (!addr_val.var)
 	{
 		PRINTF("__c3_memset(&___var_%d, 0, sizeof(%s));\n", temp, tname);
@@ -910,7 +910,7 @@ void c_emit_lvalue_assign(GenContext *c, Expr *left, CValue *addr, CValue *right
 		int copy           = parent_addr.align ? c_create_variable(c) : 0;
 		if (copy)
 		{
-			PRINTF("%s ___var_%d;\n__c3_memcpy(&___var_%d, %s, sizeof(%s));\n", ptname, copy, copy, c_addr_bytes(&parent_addr), ptname);
+			PRINTF(C_TEMP "%s ___var_%d;\n__c3_memcpy(&___var_%d, %s, sizeof(%s));\n", ptname, copy, copy, c_addr_bytes(&parent_addr), ptname);
 			vec = str_printf("___var_%d.ptr", copy);
 		}
 		const char *sw     = left->swizzle_expr.swizzle;
@@ -945,7 +945,7 @@ void c_emit_lvalue_assign(GenContext *c, Expr *left, CValue *addr, CValue *right
 		if (out_val)
 		{
 			int res_temp = c_emit_temp_var(c, out_val, target_type);
-			PRINTF("%s ___var_%d = {0};\n", c_type_name(c, target_type), res_temp);
+			PRINTF(C_TEMP "%s ___var_%d = {0};\n", c_type_name(c, target_type), res_temp);
 			for (int i = 0; i < sw_len; i++)
 			{
 				int p_idx = SWIZZLE_INDEX(sw[i]);

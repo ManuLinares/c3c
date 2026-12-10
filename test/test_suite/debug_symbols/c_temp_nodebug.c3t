@@ -1,0 +1,23 @@
+module nodebug_temps;
+faultdef BAD;
+extern fn int? get();
+
+fn int sum(int a, int b) @export
+{
+	int total = a * b + a;
+	fault something;
+	int? v = get();
+	if (catch err = v) something = err;
+	return total;
+}
+
+/* #expect: nodebug_temps.c
+
+int32_t nodebug_temps__sum(int32_t a_, int32_t b_) {
+	c3fault_t err_ = NULL;
+	int32_t total_ = 0;
+__c3_nodebug int32_t ___var_4 = a_;
+__c3_nodebug int32_t ___var_8 = ((int32_t)((uint32_t)___var_6 + (uint32_t)___var_7));
+	c3fault_t something_ = NULL;
+	int32_t v_ = 0;
+__c3_nodebug c3fault_t ___var_14 = __C3_EXT(get)(&___var_13);

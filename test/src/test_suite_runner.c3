@@ -17,6 +17,7 @@ struct TestRunnerContext
 	bool only_skipped;
 	String stdlib;
 	String backend;
+	List{String} sysroots; // "<target>=<dir>", for the C backend's C compiler
 	Mutex print_mutex;
 	Path[] files_to_test;
 	sz total_test_files;
@@ -40,6 +41,7 @@ fn void usage(String appname) @noreturn
 	io::printn(" --no-terminal       disable color and dynamic status line");
 	io::printn(" --stdlib <path>     override the path to stdlib");
 	io::printn(" --backend <name>    override compiler backend (e.g. c, llvm)");
+	io::printn(" --sysroot <t>=<dir> C backend: sysroot of the C compiler for target <t>");
 	io::printfn(" --threads [N]       run tests in N threads (default: %s)", os::num_cpu());
 	os::exit(0);
 }
@@ -583,6 +585,16 @@ fn bool test_file(Path file_path, Path test_dir, OutStream output_stream, sz ind
 	{
 		cmdline.push("--target");
 		cmdline.push(settings.arch);
+		if (context.backend == "c")
+		{
+			foreach (sysroot : context.sysroots)
+			{
+				String prefix = settings.arch.tconcat("=");
+				if (!sysroot.starts_with(prefix)) continue;
+				cmdline.push_all({"--cflags", string::tformat("--sysroot=%s", sysroot[prefix.len..])});
+				break;
+			}
+		}
 	}
 
 	if (settings.no_deprecation)
@@ -808,6 +820,14 @@ fn int main(String[] args)
 						"Expected --backend to be followed by the backend name.");
 				}
 				context.backend = args[i + 1];
+				i++;
+			case "--sysroot":
+				if (i == args.len - 1 || !args[i + 1].contains("="))
+				{
+					arg_error_exit(appname,
+						"Expected --sysroot to be followed by <target>=<dir>.");
+				}
+				context.sysroots.push(args[i + 1]);
 				i++;
 			case "--threads":
 				if (i == args.len - 1 || args[i + 1].starts_with("-"))

@@ -41,6 +41,8 @@ echo ">>> Running CI Tests using C3C at: $C3C_BIN"
 echo ">>> OS Mode: $OS_MODE (Detected System: $SYSTEM_NAME)"
 
 C3_BACKEND="${C3_BACKEND:-llvm}"
+# The built-in linker is LLD, absent from builds without LLVM.
+if "$C3C_BIN" --version | grep -q "^Backends:.*LLVM"; then HAS_LLVM=1; else HAS_LLVM=0; fi
 if [[ "$C3_BACKEND" == "c" ]]; then
     # c3c reads the C compiler from C3C_CC. Cross targets (wasm, bsd) need clang.
     export C3C_CC="${C3C_CC:-clang}"
@@ -145,7 +147,9 @@ run_examples() {
     fi
 
     if [[ "$OS_MODE" == "linux" ]]; then
-        run_c3c compile-run --linker=builtin linux_stack.c3 || echo "Warning: linux_stack builtin linker skipped"
+        if [[ "$HAS_LLVM" == 1 ]]; then
+            run_c3c compile-run --linker=builtin linux_stack.c3 || echo "Warning: linux_stack builtin linker skipped"
+        fi
         run_c3c compile-run linux_stack.c3
     fi
 
@@ -297,7 +301,7 @@ run_testproject() {
     ARGS="--trust=full"
 
     if [[ "$OS_MODE" == "linux" || "$OS_MODE" == "mac" || "$OS_MODE" == "ios" ]]; then
-        ARGS="$ARGS --linker=builtin"
+        if [[ "$HAS_LLVM" == 1 ]]; then ARGS="$ARGS --linker=builtin"; fi
 
         if [ -f "/etc/alpine-release" ]; then
             ARGS="$ARGS --linux-libc=musl"
@@ -508,6 +512,8 @@ run_unit_tests() {
     RUNNER_ARGS=("--no-terminal")
     if [[ -n "$C3_BACKEND" && "$C3_BACKEND" != "llvm" ]]; then
         RUNNER_ARGS+=("--backend=$C3_BACKEND")
+        # C3_C_SYSROOTS: space separated <target>=<dir>, C headers for cross targets.
+        for sysroot in $C3_C_SYSROOTS; do RUNNER_ARGS+=("--sysroot" "$sysroot"); done
     fi
 
     echo "--- Running Test Suite Runner ---"

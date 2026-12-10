@@ -701,8 +701,15 @@ static inline uint64_t __c3_atomic_fetch_nand(void *ptr, uint64_t val, int size)
 #endif
 #endif
 
+// __builtin_roundeven only where the compiler reports it, otherwise the fallback below.
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_roundeven)
+#define __C3_HAS_ROUNDEVEN
+#endif
+#endif
+
 static inline double __c3_roundeven(double x) {
-#if defined(__clang__) || (defined(__GNUC__) && __GNUC__ >= 10)
+#if defined(__C3_HAS_ROUNDEVEN)
 	return __builtin_roundeven(x);
 #else
 	double r = __builtin_round(x);

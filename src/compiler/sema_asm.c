@@ -25,20 +25,11 @@ static inline void sema_add_clobbers(AsmInlineBlock *block, Clobbers *clobbers)
 static inline Type *max_supported_imm_int(bool is_signed, AsmArgType arg)
 {
 	// We don't support i128 as imm ints as no targets do.
-	if (is_signed)
-	{
-		int bits = arg_bits_max(arg.imm_arg_ibits, 64);
-		if (!bits)
-		{
-			bits = arg_bits_max(arg.imm_arg_ubits, 64);
-			if (!bits) return NULL;
-			return type_int_unsigned_by_bitsize(next_highest_power_of_2(bits));
-		}
-		return type_int_signed_by_bitsize(next_highest_power_of_2(bits));
-	}
-	int bits = arg_bits_max(arg.imm_arg_ubits, 64);
-	if (!bits) return NULL;
-	return type_int_unsigned_by_bitsize(next_highest_power_of_2(bits));
+	int ibits = arg_bits_max(arg.imm_arg_ibits, 64);
+	int ubits = arg_bits_max(arg.imm_arg_ubits, 64);
+	if (!ibits && !ubits) return NULL;
+	if (!ubits || (is_signed && ibits)) return type_int_signed_by_bitsize(next_highest_power_of_2(ibits));
+	return type_int_unsigned_by_bitsize(next_highest_power_of_2(ubits));
 }
 
 static inline Decl *sema_resolve_external_symbol(SemaContext *context, Expr *expr, const char *name)
@@ -78,91 +69,34 @@ static inline bool sema_reg_float_supported_type(AsmArgType arg, Type *type)
 	return type_bit_size(type) == next_highest_power_of_2(arg_bits_max(arg.float_bits, 0));
 }
 
-static inline bool sema_check_npot_imm_fits(Int imm, AsmArgType arg_type)
+static inline bool sema_asm_imm_fits(Int i, AsmArgType arg_type)
 {
-	// Check if actually an immediate. If not, just move along.
-	if (arg_type.imm_arg_ibits == 0 && arg_type.imm_arg_ubits == 0) return true;
-	// See if we can do a direct comparison
-	bool direct_compare = int_fits(imm, TYPE_I64);
-	int64_t val = direct_compare ? int_to_i64(imm) : 0;
-
-	// The signed case
-	if (arg_type.imm_arg_ibits > 0)
-	{
-		if (arg_type.imm_arg_ibits & ARG_BITS_20)
-		{
-			if (!direct_compare) return false;
-			return val >= INT20_MIN && val <= INT20_MAX;
-		}
-		if (arg_type.imm_arg_ibits & ARG_BITS_12)
-		{
-			if (!direct_compare) return false;
-			return val >= INT12_MIN && val <= INT12_MAX;
-		}
-		if (arg_type.imm_arg_ibits & ARG_BITS_5)
-		{
-			if (!direct_compare) return false;
-			return val >= INT5_MIN && val <= INT5_MAX;
-		}
-		return true;
-	}
-	ASSERT(arg_type.imm_arg_ubits > 0);
-	if (arg_type.imm_arg_ubits & ARG_BITS_20)
-	{
-		if (!direct_compare) return false;
-		return val >= 0 && val <= UINT20_MAX;
-	}
-	if (arg_type.imm_arg_ubits & ARG_BITS_12)
-	{
-		if (!direct_compare) return false;
-		return val >= 0 && val <= UINT12_MAX;
-	}
-	if (arg_type.imm_arg_ubits & ARG_BITS_5)
-	{
-		if (!direct_compare) return false;
-		return val >= 0 && val <= UINT5_MAX;
-	}
-	return true;
+	// There are no targets with more than 64 bit immediates.
+	int ibits = arg_bits_max(arg_type.imm_arg_ibits, 64);
+	int ubits = arg_bits_max(arg_type.imm_arg_ubits, 64);
+	// 64 bit instructions sign extend smaller immediates.
+	if (!i.i.high && ibits && (arg_type.ireg_bits & ARG_BITS_64) && i.i.low >= (uint64_t)(INT64_MIN >> (64 - ibits))) return true;
+	if (int_is_neg(i)) return ibits && int_fits(i, TYPE_I64) && int_to_i64(i) >= INT64_MIN >> (64 - ibits);
+	if (i.i.high) return false;
+	if (ubits && i.i.low <= UINT64_MAX >> (64 - ubits)) return true;
+	return ibits && i.i.low <= (uint64_t)INT64_MAX >> (64 - ibits);
 }
 
-static inline bool sema_check_asm_arg_const_int(SemaContext *context, AsmInlineBlock *block, AsmInstruction *instr, AsmArgType arg_type, Expr *expr, Expr *int_expr)
+static inline bool sema_check_asm_arg_const_int(SemaContext *context, AsmInstruction *instr, AsmArgType arg_type, Expr *expr, Expr *int_expr)
 {
-	bool is_signed = type_kind_is_signed(int_expr->const_expr.ixx.type);
-	Type *type = max_supported_imm_int(is_signed, arg_type);
+	Int i = int_expr->const_expr.ixx;
+	Type *type = max_supported_imm_int(type_kind_is_signed(i.type), arg_type);
 	if (!type)
 	{
 		RETURN_SEMA_ERROR(expr, "'%s' does not support a direct integer constant here.", instr->name);
-		return false;
 	}
-	Int i = int_expr->const_expr.ixx;
-	int max_bits = arg_bits_max(arg_type.imm_arg_ibits > arg_type.imm_arg_ubits ? arg_type.imm_arg_ibits : arg_type.imm_arg_ubits, 0);
-	if (!int_fits(i, type->type_kind) || !sema_check_npot_imm_fits(i, arg_type))
+	if (!sema_asm_imm_fits(i, arg_type))
 	{
-		SEMA_ERROR(expr, "'%s' expected %s limited to %d bits.", instr->name, type_quoted_error_string(type), max_bits);
-		return false;
-	}
-	// Because we assume max 64 bit imm, we can do this simple cast for signed values.
-	expr->expr_asm_arg.is_neg = false;
-	expr->expr_asm_arg.bits = max_bits;
-	if (is_signed)
-	{
-		expr->expr_asm_arg.is_neg = i128_is_neg(int_expr->const_expr.ixx.i);
-		switch (type->type_kind)
-		{
-			case TYPE_I8:
-				i.i.low &= 0xFF;
-				break;
-			case TYPE_I16:
-				i.i.low &= 0xFFFF;
-				break;
-			case TYPE_I32:
-				i.i.low &= 0xFFFFFFFF;
-				break;
-			default:
-				break;
-		}
+		RETURN_SEMA_ERROR(expr, "'%s' expected %s limited to %d bits.", instr->name, type_quoted_error_string(type),
+				  arg_bits_max(type_is_signed(type) ? arg_type.imm_arg_ibits : arg_type.imm_arg_ubits, 64));
 	}
 	expr->expr_asm_arg.kind = ASM_ARG_INT;
+	expr->expr_asm_arg.is_neg = int_is_neg(i);
 	expr->expr_asm_arg.value = i.i.low;
 	expr->type = type;
 	return true;
@@ -502,7 +436,7 @@ static inline bool sema_check_asm_arg_value(SemaContext *context, AsmInlineBlock
 {
 	Expr *inner = exprptr(expr->expr_asm_arg.expr_id);
 	if (!sema_analyse_expr_rvalue(context, inner)) return false;
-	if (expr_is_const_int(inner)) return sema_check_asm_arg_const_int(context, block, instr, arg_type, expr, inner);
+	if (expr_is_const_int(inner)) return sema_check_asm_arg_const_int(context, instr, arg_type, expr, inner);
 	if (arg_type.is_write)
 	{
 		RETURN_SEMA_ERROR(expr, "This position is written to, you can't use an expression for that.");

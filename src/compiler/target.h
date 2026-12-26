@@ -44,7 +44,7 @@ typedef struct
 
 typedef struct
 {
-	char string[1024];
+	char string[4096];
 	int constraint_len;
 } ClobberList;
 

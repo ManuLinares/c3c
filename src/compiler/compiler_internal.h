@@ -1144,7 +1144,6 @@ typedef struct
 		};
 		struct {
 			uint64_t value;
-			int bits;
 			bool is_neg;
 		};
 		union
@@ -2545,7 +2544,6 @@ void print_asm_list(PlatformTarget *target);
 AsmRegister *asm_reg_by_name(PlatformTarget *target, const char *name);
 AsmInstruction *asm_instr_by_name(const char *name);
 INLINE const char *asm_clobber_by_index(int index);
-bool asm_clobber_is_register(int index);
 INLINE AsmRegister *asm_reg_by_index(int index);
 
 AsmRegister *asm_reg_by_index(int index);
@@ -4883,6 +4881,21 @@ INLINE void expr_rewrite_const_float(Expr *expr, Type *type, Real d)
 			.const_kind = CONST_FLOAT,
 		};
 	expr->resolve_status = RESOLVE_DONE;
+}
+
+INLINE bool asm_target_is_x86(void)
+{
+	return compiler.platform.arch == ARCH_TYPE_X86 || compiler.platform.arch == ARCH_TYPE_X86_64;
+}
+
+INLINE bool asm_target_is_aarch64(void)
+{
+	return compiler.platform.arch == ARCH_TYPE_AARCH64 || compiler.platform.arch == ARCH_TYPE_AARCH64_BE;
+}
+
+INLINE bool asm_target_is_riscv(void)
+{
+	return compiler.platform.arch == ARCH_TYPE_RISCV32 || compiler.platform.arch == ARCH_TYPE_RISCV64;
 }
 
 INLINE const char *asm_clobber_by_index(int index)

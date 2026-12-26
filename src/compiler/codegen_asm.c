@@ -3,15 +3,23 @@
 // a copy of which can be found in the LICENSE file.
 #include "codegen_internal.h"
 
-// Macro to cast an unsigned value `x` to a signed integer of `n` bits, then extend to int64_t
-#define CAST_AND_EXTEND(x, n) \
-    (((int64_t)((x) << (64 - (n)))) >> (64 - (n)))
-
 INLINE bool codegen_asm_label(Ast *ast)
 {
 	if (ast->ast_kind != AST_ASM_LABEL) return false;
 	scratch_buffer_printf("${:private}%s.${:uid}:\n", ast->asm_label);
 	return true;
+}
+
+static void codegen_asm_int(ExprAsmArg *arg)
+{
+	if (arg->is_neg)
+	{
+		scratch_buffer_append_signed_int((int64_t)arg->value);
+	}
+	else
+	{
+		scratch_buffer_append_unsigned_int(arg->value);
+	}
 }
 
 static inline void codegen_create_x86att_arg(AsmInlineBlock *block, int input_offset, Expr *expr)
@@ -21,7 +29,7 @@ static inline void codegen_create_x86att_arg(AsmInlineBlock *block, int input_of
 	{
 		case ASM_ARG_INT:
 			scratch_buffer_append("$$");
-			scratch_buffer_append_unsigned_int(arg->value);
+			codegen_asm_int(arg);
 			return;
 		case ASM_ARG_REG:
 		{
@@ -93,7 +101,7 @@ static inline void codegen_create_aarch64_arg(AsmInlineBlock *block, int input_o
 	switch (arg->kind)
 	{
 		case ASM_ARG_INT:
-			scratch_buffer_append_unsigned_int(arg->value);
+			codegen_asm_int(arg);
 			return;
 		case ASM_ARG_REG:
 			scratch_buffer_append(&arg->reg.ref->name[1]);
@@ -163,14 +171,7 @@ static inline void codegen_create_riscv_arg(AsmInlineBlock *block, int input_off
 	switch (arg->kind)
 	{
 		case ASM_ARG_INT:
-			if (arg->is_neg)
-			{
-				scratch_buffer_append_signed_int(CAST_AND_EXTEND(arg->value, arg->bits));
-			}
-			else
-			{
-				scratch_buffer_append_unsigned_int(arg->value);
-			}
+			codegen_asm_int(arg);
 			return;
 		case ASM_ARG_REG:
 			scratch_buffer_append(&arg->reg.ref->name[1]);

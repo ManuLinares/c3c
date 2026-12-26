@@ -1,3 +1,32 @@
+module test::inline_asm::x64 @feat(X86_64);
+
+fn void negative_immediate() @test
+{
+	long m = 5;
+	asm { addq m, -7; }
+	assert(m == -2);
+	asm { movq m, -3; }
+	assert(m == -3);
+}
+
+fn long overwrite_arguments(long a, long b) @noinline
+{
+	long c;
+	asm
+	{
+		movq $rdi, 100;
+		movq $rsi, 200;
+		movq c, $rdi;
+		addq c, $rsi;
+	}
+	return a + b * 10 + c * 100;
+}
+
+fn void clobbered_registers() @test
+{
+	assert(overwrite_arguments(1, 2) == 30021);
+}
+
 module test::inline_asm::x64_memory @feat(X86_64);
 
 fn long add_five(long a, long b) @noinline => a + b + 5;

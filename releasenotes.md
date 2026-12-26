@@ -127,6 +127,8 @@
 - Reads could be moved past inline asm that writes to the same memory due to missing memory clobber.
 - `$$syscall` on AArch64 and 32-bit x86 were missing clobbers. 
 - `$$syscall` did not compile on 32-bit x86.
+- Registers overwritten by x64, AArch64 and RISC-V inline asm were in some cases not marked as clobbered.
+- Negative constants in inline asm were passed as unsigned.
 
 ### Stdlib changes
 - Add `process::DISCARD`.

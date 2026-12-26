@@ -3,6 +3,7 @@
 // a copy of which can be found in the LICENSE file.
 
 #include "llvm_codegen_internal.h"
+#include "asm/aarch64.h"
 
 static void llvm_emit_switch_body(GenContext *c, BEValue *switch_value, Ast *switch_ast, bool is_typeid);
 static void llvm_emit_panic_any_slice(GenContext *c, BEValue *res, BEValue *anys, int count);
@@ -1345,7 +1346,7 @@ static void codegen_append_constraints(ClobberList *clobber_list, const char *st
 	int len = clobber_list->constraint_len;
 	while (*str)
 	{
-		if (len > 1022) error_exit("Constraint list exceeded max length.");
+		if (len > (int)sizeof(clobber_list->string) - 2) error_exit("Constraint list exceeded max length.");
 		string[len++] = *(str++);
 	}
 	clobber_list->constraint_len = len;
@@ -1467,25 +1468,22 @@ static inline void llvm_emit_asm_block_stmt(GenContext *c, Ast *ast)
 			args[param_count++] = llvm_value_raw(value);
 		}
 
-
-		for (int i = 0; i < CLOBBER_FLAG_ELEMENTS; i++)
+		bool is_aarch64 = asm_target_is_aarch64();
+		for (int i = 0; i < MAX_CLOBBER_FLAGS; i++)
 		{
-			uint64_t clobber_mask = block->clobbers.mask[i];
-			if (!clobber_mask) continue;
-			uint64_t mask = 1;
-			for (int j = 0; j < 64; j++)
-			{
-				if (mask & clobber_mask)
-				{
-					int clobber_index = i * 64 + j;
-					codegen_new_constraint(&clobber_list);
-					codegen_append_constraints(&clobber_list, "~{");
-					codegen_append_constraints(&clobber_list, asm_clobber_by_index(clobber_index));
-					codegen_append_constraints(&clobber_list, "}");
-				}
-				mask <<= 1;
-			}
+			if (!(block->clobbers.mask[i / 64] & (1ULL << (i % 64)))) continue;
+			const char *name = asm_clobber_by_index(i);
+			if (!name) continue;
+#if LLVM_VERSION_MAJOR < 23
+			if (is_aarch64 && i == AARCH64_R29) name = "fp";
+			if (is_aarch64 && i == AARCH64_R30) name = "lr";
+#endif
+			codegen_new_constraint(&clobber_list);
+			codegen_append_constraints(&clobber_list, "~{");
+			codegen_append_constraints(&clobber_list, name);
+			codegen_append_constraints(&clobber_list, "}");
 		}
+
 		if (block->clobbers.memory)
 		{
 			codegen_new_constraint(&clobber_list);

@@ -114,6 +114,46 @@ void abort(void);
 #define __C3_INTERRUPT(kind) __attribute__((kind))
 #define __C3_SECTION_FN(name) __attribute__((section(name)))
 #define __C3_SECTION_VAR(name) __attribute__((section(name)))
+#ifdef __MMX__
+#define __C3_CLOBBER_MMX(reg) , reg
+#else
+#define __C3_CLOBBER_MMX(reg)
+#endif
+#ifdef __SSE__
+#define __C3_CLOBBER_SSE(reg) , reg
+#else
+#define __C3_CLOBBER_SSE(reg)
+#endif
+#ifdef __AVX512F__
+#define __C3_CLOBBER_AVX512(reg) , reg
+#else
+#define __C3_CLOBBER_AVX512(reg)
+#endif
+#ifdef __AMX_TILE__
+#define __C3_CLOBBER_AMX(reg) , reg
+#else
+#define __C3_CLOBBER_AMX(reg)
+#endif
+#ifdef __APX_F__
+#define __C3_CLOBBER_APX(reg) , reg
+#else
+#define __C3_CLOBBER_APX(reg)
+#endif
+#ifdef __ARM_FEATURE_SVE
+#define __C3_CLOBBER_SVE(reg) , reg
+#else
+#define __C3_CLOBBER_SVE(reg)
+#endif
+#ifdef __riscv_flen
+#define __C3_CLOBBER_RVF(reg) , reg
+#else
+#define __C3_CLOBBER_RVF(reg)
+#endif
+#ifdef __riscv_vector
+#define __C3_CLOBBER_RVV(reg) , reg
+#else
+#define __C3_CLOBBER_RVV(reg)
+#endif
 #elif defined(_MSC_VER)
 #define __C3_INLINE __forceinline
 #define __C3_NOINLINE __declspec(noinline)

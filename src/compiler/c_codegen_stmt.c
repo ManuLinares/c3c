@@ -1,4 +1,7 @@
 #include "c_codegen_internal.h"
+#include "asm/aarch64.h"
+#include "asm/riscv.h"
+#include "asm/x86.h"
 
 void c_emit_local_decl(GenContext *c, Decl *decl, CValue *value)
 {
@@ -778,8 +781,33 @@ static const char *c_get_asm_operand_name(GenContext *c, Decl *decl)
 	return c_intern(str_printf("___var_%d", vid));
 }
 
+static const char *c_asm_clobber_feature(int index)
+{
+	switch (compiler.platform.arch)
+	{
+		case ARCH_TYPE_X86:
+		case ARCH_TYPE_X86_64:
+			if (index >= X86_MM0 && index <= X86_MM7) return "MMX";
+			if (index >= X86_XMM0 && index <= X86_XMM15) return "SSE";
+			if (index >= X86_XMM16 && index <= X86_K7) return "AVX512";
+			if (index >= X86_TMM0 && index <= X86_TMM7) return "AMX";
+			if (index >= X86_R16 && index <= X86_R31) return "APX";
+			return NULL;
+		case ARCH_TYPE_AARCH64:
+		case ARCH_TYPE_AARCH64_BE:
+			return index >= AARCH64_P0 && index <= AARCH64_FFR ? "SVE" : NULL;
+		case ARCH_TYPE_RISCV32:
+		case ARCH_TYPE_RISCV64:
+			if (index >= RISCV_F0 && index <= RISCV_F31) return "RVF";
+			return index >= RISCV_V0 && index <= RISCV_V31 ? "RVV" : NULL;
+		default:
+			return NULL;
+	}
+}
 void c_emit_asm_block_stmt(GenContext *c, Ast *stmt)
 {
+	bool is_x86 = asm_target_is_x86();
+
 	if (stmt->asm_block_stmt.is_string)
 	{
 		c_emit_asm_begin(c, exprptr(stmt->asm_block_stmt.asm_string)->const_expr.bytes.ptr);
@@ -787,6 +815,7 @@ void c_emit_asm_block_stmt(GenContext *c, Ast *stmt)
 		c_emit_asm_end(c);
 		return;
 	}
+
 
 	AsmInlineBlock *block = stmt->asm_block_stmt.block;
 
@@ -862,54 +891,6 @@ void c_emit_asm_block_stmt(GenContext *c, Ast *stmt)
 		vec_add(in_names, name);
 	}
 
-	const char **clobbers = NULL;
-	vec_add(clobbers, "memory");
-	if (compiler.platform.arch == ARCH_TYPE_X86_64 || compiler.platform.arch == ARCH_TYPE_X86)
-	{
-		vec_add(clobbers, "cc");
-	}
-	if (block)
-	{
-		for (int i = 0; i < CLOBBER_FLAG_ELEMENTS; i++)
-		{
-			uint64_t clobber_mask = block->clobbers.mask[i];
-			if (!clobber_mask)
-			{
-				continue;
-			}
-			uint64_t mask = 1;
-			for (int j = 0; j < 64; j++)
-			{
-				if (mask & clobber_mask)
-				{
-					int clobber_index        = i * 64 + j;
-					const char *clobber_name = asm_clobber_by_index(clobber_index);
-					if (clobber_name && *clobber_name && asm_clobber_is_register(clobber_index))
-					{
-						if (strcmp(clobber_name, "flags") == 0 || strcmp(clobber_name, "dirflag") == 0 ||
-						    strcmp(clobber_name, "fpsr") == 0 || strcmp(clobber_name, "cc") == 0)
-						{
-							clobber_name = "cc";
-						}
-						bool exists = false;
-						FOREACH(const char *, existing, clobbers)
-						{
-							if (strcmp(existing, clobber_name) == 0)
-							{
-								exists = true;
-								break;
-							}
-						}
-						if (!exists)
-						{
-							vec_add(clobbers, clobber_name);
-						}
-					}
-				}
-				mask <<= 1;
-			}
-		}
-	}
 
 	c_emit_asm_begin(c, codegen_create_asm(stmt));
 
@@ -923,31 +904,38 @@ void c_emit_asm_block_stmt(GenContext *c, Ast *stmt)
 		PRINTF("\"%s\" (%s)", out_constraints[i], out_names[i]);
 	}
 
-	if (in_count > 0 || vec_size(clobbers) > 0)
+	PRINT("\n\t\t: ");
+	for (int i = 0; i < in_count; i++)
 	{
-		PRINT("\n\t\t: ");
-		for (int i = 0; i < in_count; i++)
+		if (i > 0)
 		{
-			if (i > 0)
-			{
-				PRINT(", ");
-			}
-			PRINTF("\"%s\" (%s)", in_constraints[i], in_names[i]);
+			PRINT(", ");
 		}
+		PRINTF("\"%s\" (%s)", in_constraints[i], in_names[i]);
 	}
 
-	if (vec_size(clobbers) > 0)
+	PRINT("\n\t\t: ");
+
+	scratch_buffer_push();
+	scratch_buffer_append("\"memory\"");
+	if (is_x86) scratch_buffer_append(", \"cc\"");
+	for (int i = 0; i < MAX_CLOBBER_FLAGS; i++)
 	{
-		PRINT("\n\t\t: ");
-		FOREACH_IDX(i, const char *, clobber, clobbers)
+		if (!(block->clobbers.mask[i / 64] & (1ULL << (i % 64)))) continue;
+		const char *name = asm_clobber_by_index(i);
+		if (!name || (is_x86 && str_eq(name, "cc"))) continue;
+		const char *feature = c_asm_clobber_feature(i);
+		if (feature)
 		{
-			if (i > 0)
-			{
-				PRINT(", ");
-			}
-			PRINTF("\"%s\"", clobber);
+			scratch_buffer_printf(" __C3_CLOBBER_%s(\"%s\")", feature, name);
+		}
+		else
+		{
+			scratch_buffer_printf(", \"%s\"", name);
 		}
 	}
+	PRINT(scratch_buffer_to_string());
+	scratch_buffer_pop();
 
 	c_emit_asm_end(c);
 }

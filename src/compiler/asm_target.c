@@ -8,7 +8,7 @@
 
 #define ASM_PTR_HASH(name__) (uint32_t)(((uintptr_t)name__  * 31) ^ ((uintptr_t)name__ >> 15))
 
-const Clobbers NO_CLOBBER = { .mask[0] = 0 };
+static const Clobbers NO_CLOBBER = { .mask[0] = 0 };
 
 
 INLINE AsmInstruction *insert_instruction_named(PlatformTarget *target, const char *name)
@@ -205,6 +205,7 @@ INLINE void reg_register(PlatformTarget *target, const char *name, AsmRegisterTy
 	while (1)
 	{
 		AsmRegister *reg = &target->registers[slot];
+		ASSERT(reg->name != interned);
 		if (!reg->name)
 		{
 			*reg = (AsmRegister) { .name = interned, .type = reg_type, .bits = bits, .clobber_index = clobber_id };
@@ -231,14 +232,6 @@ AsmInstruction *asm_instr_by_name(const char *name)
 		if (inst->name == NULL) return NULL;
 		slot = (slot + 1) & ASM_INSTRUCTION_MASK;
 	}
-}
-
-// Whether a clobber is a register a compiler allocates. The RISC-V machine CSRs (mstatus, ...) are clobbers C3 tracks,
-// but not register names a C compiler accepts in an asm clobber list.
-bool asm_clobber_is_register(int index)
-{
-	if (compiler.platform.clobber_name_list == RISCVClobberNames) return index <= RISCV_F31;
-	return true;
 }
 
 AsmRegister *asm_reg_by_name(PlatformTarget *target, const char *name)
@@ -580,11 +573,12 @@ static void init_asm_riscv(PlatformTarget *target)
 	reg_register_list(target, &riscv_temp_integer_regs[3], 4, ASM_REG_INT, bits, RISCV_X28);
 	reg_register_list(target, riscv_save_integer_regs, 2, ASM_REG_INT, bits, RISCV_X8);
 	reg_register_list(target, &riscv_save_integer_regs[2], 10, ASM_REG_INT, bits, RISCV_X18);
-	reg_register_list(target, riscv_machine_integer_regs, 3, ASM_REG_INT, bits, RISCV_MIE);
+	reg_register_list(target, riscv_machine_integer_regs, 7, ASM_REG_INT, bits, RISCV_MIE);
 	reg_register(target, "$ra", ASM_REG_INT, bits, RISCV_X1);
 	reg_register(target, "$sp", ASM_REG_INT, bits, RISCV_X2);
 	reg_register(target, "$gp", ASM_REG_INT, bits, RISCV_X3);
 	reg_register(target, "$tp", ASM_REG_INT, bits, RISCV_X4);
+	reg_register(target, "$fp", ASM_REG_INT, bits, RISCV_X8);
 	reg_register(target, "$zero", ASM_REG_INT, bits, RISCV_X0);
 }
 
@@ -609,9 +603,37 @@ static void init_asm_x86(PlatformTarget* target)
 	Clobbers lo16_vec_mask = clobbers_make(X86_XMM0, X86_XMM1, X86_XMM2, X86_XMM3, X86_XMM4, X86_XMM5, X86_XMM6, X86_XMM7,
 			X86_XMM8, X86_XMM9, X86_XMM10, X86_XMM11, X86_XMM12, X86_XMM13, X86_XMM14, X86_XMM15, -1); 
 
-	
-	
 	bool is_x64 = target->arch == ARCH_TYPE_X86_64;
+
+	target->clobber_name_list = is_x64 ? X64ClobberNames : X86ClobberNames;
+
+	target->extra_clobbers = "~{flags},~{dirflag},~{fpsr}";
+
+	if (target->arch == ARCH_TYPE_X86)
+	{
+		reg_register_list(target, x86_long_regs, 8, ASM_REG_INT, ARG_BITS_32, X86_RAX);
+		reg_register_list(target, x86_word_regs, 8, ASM_REG_INT, ARG_BITS_16, X86_RAX);
+		reg_register_list(target, x86_low_byte_regs, 4, ASM_REG_INT, ARG_BITS_8, X86_RAX);
+		reg_register_list(target, x86_high_byte_regs, 4, ASM_REG_INT, ARG_BITS_8, X86_RAX);
+		reg_register_list(target, x86_float_regs, 8, ASM_REG_FLOAT, ARG_BITS_80, X86_ST0);
+		reg_register_list(target, x86_xmm_regs, 8, ASM_REF_FVEC, ARG_BITS_128, X86_XMM0);
+		reg_register_list(target, x86_ymm_regs, 8, ASM_REF_FVEC, ARG_BITS_256, X86_XMM0);
+		reg_register_list(target, x86_zmm_regs, 8, ASM_REF_FVEC, ARG_BITS_512, X86_XMM0);
+		reg_register_list(target, x86_control_regs, 4, ASM_REG_INT, ARG_BITS_32, X86_CR0);
+	}
+	else
+	{
+		reg_register_list(target, x64_quad_regs, 16, ASM_REG_INT, ARG_BITS_64, X86_RAX);
+		reg_register_list(target, x86_long_regs, 16, ASM_REG_INT, ARG_BITS_32, X86_RAX);
+		reg_register_list(target, x86_word_regs, 16, ASM_REG_INT, ARG_BITS_16, X86_RAX);
+		reg_register_list(target, x86_low_byte_regs, 16, ASM_REG_INT, ARG_BITS_8, X86_RAX);
+		reg_register_list(target, x86_high_byte_regs, 4, ASM_REG_INT, ARG_BITS_8, X86_RAX);
+		reg_register_list(target, x86_xmm_regs, 16, ASM_REF_FVEC, ARG_BITS_128, X86_XMM0);
+		reg_register_list(target, x86_ymm_regs, 16, ASM_REF_FVEC, ARG_BITS_256, X86_XMM0);
+		reg_register_list(target, x86_zmm_regs, 16, ASM_REF_FVEC, ARG_BITS_512, X86_XMM0);
+		reg_register_list(target, x86_control_regs, 4, ASM_REG_INT, ARG_BITS_64, X86_CR0);
+	}
+	
 	if (!is_x64)
 	{
 		reg_instr_clob(target, "aaa", rax_cc_mask, NULL);
@@ -885,33 +907,6 @@ static void init_asm_x86(PlatformTarget* target)
 	// LGDT, LIDT
 	reg_instr(target, "lgdt", "mem");
 	reg_instr(target, "lidt", "mem");
-
-	target->clobber_name_list = X86ClobberNames;
-	target->extra_clobbers = "~{flags},~{dirflag},~{fpsr}";
-
-
-	if (target->arch == ARCH_TYPE_X86)
-	{
-		reg_register_list(target, x86_long_regs, 8, ASM_REG_INT, ARG_BITS_32, X86_RAX);
-		reg_register_list(target, x86_word_regs, 8, ASM_REG_INT, ARG_BITS_16, X86_RAX);
-		reg_register_list(target, x86_low_byte_regs, 8, ASM_REG_INT, ARG_BITS_8, X86_RAX);
-		reg_register_list(target, x86_float_regs, 8, ASM_REG_FLOAT, ARG_BITS_80, X86_ST0);
-		reg_register_list(target, x86_xmm_regs, 8, ASM_REF_FVEC, ARG_BITS_128, X86_MM0);
-		reg_register_list(target, x86_control_regs, 4 , ASM_REG_INT, ARG_BITS_32, X86_CR0);
-	}
-	else
-	{
-		reg_register_list(target, x64_quad_regs, 16, ASM_REG_INT, ARG_BITS_64, X86_RAX);
-		reg_register_list(target, x86_long_regs, 16, ASM_REG_INT, ARG_BITS_32, X86_RAX);
-		reg_register_list(target, x86_word_regs, 16, ASM_REG_INT, ARG_BITS_16, X86_RAX);
-		reg_register_list(target, x86_low_byte_regs, 16, ASM_REG_INT, ARG_BITS_8, X86_RAX);
-		reg_register_list(target, x86_high_byte_regs, 4, ASM_REG_INT, ARG_BITS_8, X86_RAX);
-		reg_register_list(target, x86_xmm_regs, 16, ASM_REF_FVEC, ARG_BITS_128, X86_XMM0);
-		reg_register_list(target, x86_ymm_regs, 16, ASM_REF_FVEC, ARG_BITS_256, X86_XMM0);
-		reg_register_list(target, x86_zmm_regs, 16, ASM_REF_FVEC, ARG_BITS_512, X86_XMM0);
-		reg_register_list(target, x86_control_regs, 4, ASM_REG_INT, ARG_BITS_64, X86_CR0);
-	}
-
 }
 
 bool asm_is_supported(ArchType arch)
@@ -1027,50 +1022,13 @@ static void print_arch_asm(PlatformTarget *target)
 		printf("| %-10s | ", instruction->name);
 		scratch_buffer_clear();
 		Clobbers clobbers = instruction->mask;
-		switch (target->arch)
+		for (int cl = 0; cl < MAX_CLOBBER_FLAGS; cl++)
 		{
-			case ARCH_TYPE_RISCV32:
-			case ARCH_TYPE_RISCV64:
-			{
-				for (RISCVClobbers cl = 0; cl <= RISCV_MSIP; cl++)
-				{
-					if (clobbers.mask[cl / 64] & (1ULL << (cl % 64)))
-					{
-						scratch_buffer_append(RISCVClobberNames[cl]);
-						scratch_buffer_append(", ");
-					}
-				}
-				break;
-			}
-			case ARCH_TYPE_X86_64:
-			case ARCH_TYPE_X86:
-			{
-				for (X86Clobbers cl = 0; cl <= X86_TMM7; cl++)
-				{
-					if (clobbers.mask[cl / 64] & (1ULL << (cl % 64)))
-					{
-						scratch_buffer_append(X86ClobberNames[cl]);
-						scratch_buffer_append(", ");
-					}
-				}
-				break;
-			}
-			case ARCH_TYPE_AARCH64:
-			case ARCH_TYPE_AARCH64_32:
-			case ARCH_TYPE_AARCH64_BE:
-			{
-				for (Aarch64Clobbers cl = 0; cl <= AARCH64_V31; cl++)
-				{
-					if (clobbers.mask[cl / 64] & (1ULL << (cl % 64)))
-					{
-						scratch_buffer_append(Aarch64ClobberNames[cl]);
-						scratch_buffer_append(", ");
-					}
-				}
-				break;
-			}
-			default:
-				UNREACHABLE_VOID
+			if (!(clobbers.mask[cl / 64] & (1ULL << (cl % 64)))) continue;
+			const char *name = target->clobber_name_list[cl];
+			if (!name) continue;
+			scratch_buffer_append(name);
+			scratch_buffer_append(", ");
 		}
 		if (scratch_buffer_len()) scratch_buffer_delete(2);
 		printf("%-30s | ", scratch_buffer_to_string());

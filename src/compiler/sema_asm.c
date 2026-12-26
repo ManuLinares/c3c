@@ -1,14 +1,15 @@
-// Copyright (c) 2022-2025 Christoffer Lerno and contributors. All rights reserved.
+// Copyright (c) 2022-2026 Christoffer Lerno and contributors. All rights reserved.
 // Use of this source code is governed by a LGPLv3.0
 // a copy of which can be found in the LICENSE file.
 
 #include "sema_internal.h"
 #include "compiler/asm/x86.h"
+#include "compiler/asm/riscv.h"
 
 static inline bool sema_analyse_asm_instruction(SemaContext *context, AsmInlineBlock *block, Ast *asm_stmt);
 
 // Add a single clobber to a block.
-static inline void sema_add_clobber(AsmInlineBlock *block, unsigned index)
+static inline void sema_add_clobber(AsmInlineBlock *block, int index)
 {
 	clobbers_add(&block->clobbers, index);
 }
@@ -21,6 +22,35 @@ static inline void sema_add_clobbers(AsmInlineBlock *block, Clobbers *clobbers)
 		block->clobbers.mask[i] |= clobbers->mask[i];
 	}
 }
+
+
+static bool asm_reg_is_stack_pointer(AsmRegister *reg)
+{
+	switch (compiler.platform.arch)
+	{
+		case ARCH_TYPE_X86:
+		case ARCH_TYPE_X86_64:
+			return reg->clobber_index == X86_RSP;
+		case ARCH_TYPE_RISCV32:
+		case ARCH_TYPE_RISCV64:
+			return reg->clobber_index == RISCV_X2;
+		default:
+			// The index is shared with the zero register.
+			return str_eq(reg->name, "$sp");
+	}
+}
+
+static AsmArgBits asm_address_bits(void)
+{
+	switch (compiler.platform.arch)
+	{
+		case ARCH_TYPE_X86:
+		case ARCH_TYPE_RISCV32: return ARG_BITS_32;
+		case ARCH_TYPE_X86_64:  return ARG_BITS_32 | ARG_BITS_64;
+		default:                return ARG_BITS_64;
+	}
+}
+
 
 static inline Type *max_supported_imm_int(bool is_signed, AsmArgType arg)
 {
@@ -104,82 +134,111 @@ static inline bool sema_check_asm_arg_const_int(SemaContext *context, AsmInstruc
 
 static inline bool sema_check_asm_arg(SemaContext *context, AsmInlineBlock *block, AsmInstruction *instr, AsmArgType arg_type, Expr *expr);
 
+static inline bool sema_check_asm_address_reg(SemaContext *context, AsmInlineBlock *block, AsmInstruction *instr, Expr *expr, int *bits)
+{
+	AsmArgType address_type = { .ireg_bits = asm_address_bits() }; // NOLINT
+	switch (expr->expr_asm_arg.kind)
+	{
+		case ASM_ARG_REG:
+		{
+			AsmRegister *reg = asm_reg_by_name(&compiler.platform, expr->expr_asm_arg.reg.name);
+			if (reg && !(reg->bits & address_type.ireg_bits)) RETURN_SEMA_ERROR(expr, "'%s' has the wrong size to be used in an address.", reg->name);
+			break;
+		}
+		case ASM_ARG_REGVAR:
+		case ASM_ARG_MEMADDR:
+			break;
+		default:
+			RETURN_SEMA_ERROR(expr, "A register was expected here.");
+	}
+	if (!sema_check_asm_arg(context, block, instr, address_type, expr)) return false;
+	*bits = expr->expr_asm_arg.kind == ASM_ARG_REG
+		? arg_bits_max(expr->expr_asm_arg.reg.ref->bits, 0)
+		: (int)type_bit_size(expr->type);
+	return true;
+}
+
+INLINE bool asm_is_stack_pointer(Expr *expr)
+{
+	return expr->expr_asm_arg.kind == ASM_ARG_REG && asm_reg_is_stack_pointer(expr->expr_asm_arg.reg.ref);
+}
+// This is an argument [rdx + rsi * 2 + 1] etc
 static inline bool sema_check_asm_arg_addr(SemaContext *context, AsmInlineBlock *block, AsmInstruction *instr, AsmArgType arg_type, Expr *expr)
 {
-	// This is an argument [rdx + rsi * 2 + 1] etc
 	if (!arg_type.is_address)
 	{
 		RETURN_SEMA_ERROR(expr, "An address cannot appear in this slot.");
 	}
 	ExprAsmArg *asm_arg = &expr->expr_asm_arg;
 	Expr *base = exprptr(asm_arg->base);
-	ASSERT(base->expr_kind == EXPR_ASM);
-	ExprAsmArg *base_arg = &base->expr_asm_arg;
-	AsmArgType address_size = { .ireg_bits = ARG_BITS_16 | ARG_BITS_32 | ARG_BITS_64 }; // NO_LINT
-	int bit_size = 0;
-	switch (base_arg->kind)
-	{
-		case ASM_ARG_REG:
-			// Here the register, or the variable in a register provides the address
-			// so `movl [foo], 1` which is taking the address in `foo`
-			if (!sema_check_asm_arg(context, block, instr, address_size, base)) return false;
-			bit_size = arg_bits_max(base_arg->reg.ref->bits, 0);
-			break;
-		case ASM_ARG_REGVAR:
-			if (!sema_check_asm_arg(context, block, instr, address_size, base)) return false;
-			bit_size = type_bit_size(base_arg->ident.ident_decl->type);
-			break;
-		case ASM_ARG_MEMADDR:
-			// Here we have [&foo] BUT it's not a direct address. This is not allowed.
-			RETURN_SEMA_ERROR(expr, "An &foo cannot appear as parts of an address with offset. Place it in a register first.");
-		case ASM_ARG_ADDR:
-		case ASM_ARG_MEMVAR:
-		case ASM_ARG_VALUE:
-		case ASM_ARG_INT:
-			RETURN_SEMA_ERROR(expr, "A register was expected here.");
-	}
+	int base_bits;
+	if (!sema_check_asm_address_reg(context, block, instr, base, &base_bits)) return false;
+	bool is_x86 = asm_target_is_x86();
 	Expr *index = exprptrzero(asm_arg->idx);
 	if (index)
 	{
-		ExprAsmArg *index_arg = &index->expr_asm_arg;
-		switch (index_arg->kind)
+		if (asm_target_is_riscv())
 		{
-			case ASM_ARG_REG:
-				if (!sema_check_asm_arg(context, block, instr, address_size, index)) return false;
-				if (bit_size != arg_bits_max(index_arg->reg.ref->bits, 0))
-				{
-					RETURN_SEMA_ERROR(expr, "Index register size (%d) does not match base register size (%d).", bit_size, arg_bits_max(index_arg->reg.ref->bits, 0));
-				}
-				break;
-			case ASM_ARG_REGVAR:
-				if (!sema_check_asm_arg(context, block, instr, address_size, index)) return false;
-				if (bit_size != type_bit_size(index_arg->ident.ident_decl->type))
-				{
-					RETURN_SEMA_ERROR(expr, "Index size (%d) does not match base register size (%d).", bit_size, type_bit_size(index_arg->ident.ident_decl->type));
-				}
-				break;
-			case ASM_ARG_MEMADDR:
-			case ASM_ARG_ADDR:
-			case ASM_ARG_MEMVAR:
-			case ASM_ARG_VALUE:
-			case ASM_ARG_INT:
-			default:
-				RETURN_SEMA_ERROR(expr, "Expected a register here.");
+			RETURN_SEMA_ERROR(index, "RISC-V addresses can't have an index, only a constant offset.");
 		}
-	}
-	if ((compiler.platform.arch == ARCH_TYPE_RISCV32 || 
-		compiler.platform.arch == ARCH_TYPE_RISCV64) &&
-		asm_arg->offset)
-	{
-		if ((asm_arg->neg_offset && asm_arg->offset > abs(INT12_MIN)) ||
-			(!asm_arg->neg_offset && asm_arg->offset > INT12_MAX))
+		int index_bits;
+		if (!sema_check_asm_address_reg(context, block, instr, index, &index_bits)) return false;
+		if (base_bits != index_bits)
 		{
-			RETURN_SEMA_ERROR(expr, "RISC-V offset limited to 12-bits signed.");
+			RETURN_SEMA_ERROR(expr, "The index register size (%d) does not match the base register size (%d).", index_bits, base_bits);
+		}
+		switch (asm_arg->offset_type)
+		{
+			case ASM_SCALE_1:
+			case ASM_SCALE_2:
+			case ASM_SCALE_4:
+			case ASM_SCALE_8:
+				break;
+			case ASM_SCALE_SHL:
+				// The parser places the shift in the offset
+				if (asm_arg->offset < 0 || asm_arg->offset > 3) RETURN_SEMA_ERROR(expr, "The index may only be shifted by 0-3.");
+				asm_arg->offset_type = ASM_SCALE_1 + (AsmOffsetType)asm_arg->offset;
+				asm_arg->offset = 0;
+				break;
+			default:
+				RETURN_SEMA_ERROR(expr, "The index can't be shifted right on this target.");
+		}
+		if (asm_arg->neg_idx) RETURN_SEMA_ERROR(expr, "The index can't be subtracted on this target.");
+		if (is_x86 && asm_is_stack_pointer(index))
+		{
+			if (asm_arg->offset_type != ASM_SCALE_1 || asm_is_stack_pointer(base))
+			{
+				RETURN_SEMA_ERROR(index, "The stack pointer can't be used as an index.");
+			}
+			ExprId old_base = asm_arg->base;
+			asm_arg->base = asm_arg->idx;
+			asm_arg->idx = old_base;
 		}
 	}
 
-	REMINDER("check if addressing mode is supported");
 	block->clobbers.memory = true;
+
+	int64_t offset = asm_arg->offset;
+	switch (compiler.platform.arch)
+	{
+		case ARCH_TYPE_RISCV32:
+		case ARCH_TYPE_RISCV64:
+			if (offset < 0 || offset > (asm_arg->neg_offset ? -INT12_MIN : INT12_MAX))
+			{
+				RETURN_SEMA_ERROR(expr, "RISC-V offset limited to 12-bits signed.");
+			}
+			break;
+		case ARCH_TYPE_X86:
+		case ARCH_TYPE_X86_64:
+			if (offset < 0 || offset > (asm_arg->neg_offset ? -(int64_t)INT32_MIN : INT32_MAX))
+			{
+				RETURN_SEMA_ERROR(expr, "The offset is limited to 32 bits signed.");
+			}
+			break;
+		default:
+			if (offset && index) RETURN_SEMA_ERROR(expr, "An address can't have both an index and an offset on this target.");
+			break;
+	}
 	return true;
 }
 
@@ -422,17 +481,17 @@ static inline bool sema_check_asm_arg_addrof_var(SemaContext *context, AsmInline
 		RETURN_SEMA_ERROR(expr, "This slot is written to, you can't use an address for that, maybe you intended [&foo] or similar?");
 	}
 	arg->ident.is_input = true;
-	decl_used(decl);
+	decl_addr(decl);
 
 	if (decl->var.out_param && !decl->var.in_param)
 	{
 		RETURN_SEMA_ERROR(expr, "An 'out' variable may not be read from.");
 	}
+
+	if (!(arg_type.ireg_bits & asm_address_bits())) RETURN_SEMA_ERROR(expr, "This slot does not accept an address.");
+	expr->type = type_uptr->canonical;
 	asm_reg_add_input(block, arg);
-	if (!arg_type.is_address)
-	{
-		RETURN_SEMA_ERROR(expr, "This slot does not accept an address.");
-	}
+
 	return true;
 }
 
@@ -468,7 +527,6 @@ static inline bool sema_check_asm_arg_value(SemaContext *context, AsmInlineBlock
 		return true;
 	}
 	RETURN_SEMA_ERROR(expr, "%s is not valid for this slot.", type_quoted_error_string(inner->type));
-	UNREACHABLE
 }
 static inline bool sema_check_asm_arg(SemaContext *context, AsmInlineBlock *block, AsmInstruction *instr, AsmArgType arg_type, Expr *expr)
 {
@@ -568,10 +626,16 @@ static inline bool sema_analyse_asm_instruction(SemaContext *context, AsmInlineB
 	}
 
 	// Sema check each argument.
+	bool memory_operands = false;
 	for (int i = arg_count; i > 0; i--)
 	{
-		if (!sema_check_asm_arg(context, block, instr, instr->param[i - 1], args[i - 1])) return false;
+		Expr *arg = args[i - 1];
+		if (!sema_check_asm_arg(context, block, instr, instr->param[i - 1], arg)) return false;
+		if (arg->expr_asm_arg.kind != ASM_ARG_ADDR && arg->expr_asm_arg.kind != ASM_ARG_MEMVAR) continue;
+		if (memory_operands) RETURN_SEMA_ERROR(arg, "'%s' can only have a single memory operand.", instr->name);
+		memory_operands = true;
 	}
+
 	if (asm_target_is_aarch64() && !sema_check_asm_aarch64_imm(context, instr, args)) return false;
 
 	// Add clobbers

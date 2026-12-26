@@ -37,6 +37,8 @@
 - Add `@interrupt` for interrupt handlers on x86/x64, RISC-V and AVR, working similar to the GCC extension. #253
 - Add first implementation of `-M <file>` to write a dependency map as Makefile rules: the files each output depends on, based on the live code. For make, ninja and similar. Known limitations: rebuilding may change lambda names and so dependencies are not exact #1926
 - Introduce `<.FOO>` and make generics de-grouped. `--use-old-generics=yes` re-enables the old behaviour on non-stdlib code.
+- Inline asm can use `[&foo + offset]` and `[&foo + index * scale]`. #1927
+- Inline asm validates the size of registers in addresses, and a stack pointer index is swapped with the base when possible. #2463
 
 ### Fixes
 - Compiler runs out of mem for some input to the wide string conversion functions #3721
@@ -132,6 +134,7 @@
 - Several inline asm instructions had the wrong operand sizes, or did not mark operands and registers as changed.
 - AArch64 inline asm used 64 bit registers for 32 bit variables.
 - Constants too large for a 32 bit register in AArch64 inline asm were silently truncated.
+- `[foo - bar]` in inline asm was compiled as `[foo + bar]`.
 
 ### Stdlib changes
 - Add `process::DISCARD`.

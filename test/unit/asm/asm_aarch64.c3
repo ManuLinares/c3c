@@ -1,5 +1,7 @@
 module test::inline_asm::aarch64 @feat(AARCH64);
 
+int global = 10;
+
 fn void register_sizes() @test
 {
 	uint x = 0x80000001;
@@ -17,6 +19,52 @@ fn void negative_immediate() @test
 	long m;
 	asm { mov m, -3; }
 	assert(m == -3);
+}
+
+fn void addresses() @test
+{
+	int[8] buffer = { 1, 2, 3, 4, 5, 6, 7, 8 };
+	int* p = &buffer[2];
+	long index = 3;
+	int a;
+	int b;
+	int c;
+	int d;
+	asm
+	{
+		ldr a, [&buffer + 0];
+		ldr b, [&buffer + 12];
+		ldr c, [p - 4];
+		ldr d, [p + index << 2];
+	}
+	assert(a == 1 && b == 4 && c == 2 && d == 6);
+	asm { ldr a, [&global]; add a, a, 1; str a, [&global]; }
+	assert(global == 11);
+}
+
+fn int increase_parameter(int x) @noinline
+{
+	asm
+	{
+		ldr $w9, [&x + 0];
+		add $w9, $w9, 1;
+		str $w9, [&x + 0];
+	}
+	return x;
+}
+
+fn int write_parameter(int x) @noinline
+{
+	int* p;
+	asm { mov p, &x; }
+	*p = 9;
+	return x;
+}
+
+fn void parameter_address() @test
+{
+	assert(increase_parameter(5) == 6);
+	assert(write_parameter(5) == 9);
 }
 
 fn void clobbered_registers() @test

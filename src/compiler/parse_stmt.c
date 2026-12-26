@@ -258,17 +258,18 @@ static inline bool parse_asm_addr(ParseContext *c, ExprAsmArg *asm_arg)
 			PRINT_ERROR_HERE("Expected + or - here.");
 			return false;
 	}
-	if (type == TOKEN_MINUS) asm_arg->neg_offset = true;
 
 	// If it's an integer, then it's [foo + 123] or [foo - 213]
 	if (tok_is(c, TOKEN_INTEGER))
 	{
+		asm_arg->neg_offset = type == TOKEN_MINUS;
 		if (!parse_asm_offset(c, asm_arg)) return false;
 		CONSUME_OR_RET(TOKEN_RBRACKET, false);
 		return true;
 	}
 
 	// Otherwise we expect the index.
+	asm_arg->neg_idx = type == TOKEN_MINUS;
 	ASSIGN_EXPRID_OR_RET(asm_arg->idx, parse_asm_expr(c), false);
 
 	// We got [foo + bar] or [foo - bar]
@@ -298,12 +299,6 @@ static inline bool parse_asm_addr(ParseContext *c, ExprAsmArg *asm_arg)
 	}
 	// [foo + bar * 4]
 	if (try_consume(c, TOKEN_RBRACKET)) return true;
-
-	if (asm_arg->neg_offset)
-	{
-		PRINT_ERROR_HERE("Addressing cannot both have a negated index and an offset.");
-		return false;
-	}
 
 	switch (c->tok)
 	{

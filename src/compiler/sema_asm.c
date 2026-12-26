@@ -71,6 +71,11 @@ static inline Type *max_supported_imm_int(bool is_signed, AsmArgType *arg)
  */
 static bool sema_asm_add_operand(SemaContext *context, AsmInlineBlock *block, AsmArgType *arg_type, Expr *expr, Decl *decl)
 {
+	// The compiler may use any register or the stack to pass an operand, which isn't saved in a naked function.
+	if (context->call_env.is_naked_fn)
+	{
+		RETURN_SEMA_ERROR(expr, "Variables and expressions can't be used in the asm of a '@naked' function.");
+	}
 	ExprAsmArg *arg = &expr->expr_asm_arg;
 	bool is_read = !arg_type->is_write || arg_type->is_readwrite;
 	AsmOperand *operand = NULL;
@@ -344,15 +349,7 @@ static inline Decl *sema_analyse_asm_ident(SemaContext *context, AsmInlineBlock 
 	if (ident->expr_kind == EXPR_IDENTIFIER)
 	{
 		Decl *decl = ident->ident_expr;
-		if (decl->decl_kind == DECL_VAR)
-		{
-			if (decl->var.kind == VARDECL_PARAM && context->call_env.is_naked_fn && !(context->active_scope.flags & SCOPE_MACRO))
-			{
-				SEMA_ERROR(expr, "Function parameters in '@naked' functions may not be directly referenced.");
-				return NULL;
-			}
-			return decl;
-		}
+		if (decl->decl_kind == DECL_VAR) return decl;
 	}
 	SEMA_ERROR(expr, "Expected a global or local variable.");
 	return NULL;
@@ -487,6 +484,10 @@ bool sema_analyse_asm_block(SemaContext *context, Ast *stmt)
 			continue;
 		}
 		if (!sema_analyse_asm_instruction(context, block, ast)) return false;
+	}
+	if (context->call_env.is_naked_fn)
+	{
+		block->clobbers = (Clobbers) { 0 };
 	}
 
 	if (!sema_check_asm_shared_vars(context, block)) return false;

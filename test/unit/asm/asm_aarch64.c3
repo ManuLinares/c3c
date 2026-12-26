@@ -117,3 +117,17 @@ fn void clobbered_registers() @test
 	}
 	assert(a == 1 && b == 2 && c == 3);
 }
+
+fn int naked_compile_time() @naked @noinline
+{
+	asm { mov $w0, 1; }
+	$for var $i = 2; $i < 4; $i++:
+		asm { add $w0, $w0, ($i); }
+	$endfor
+	asm { ret; }
+}
+
+fn void naked_with_compile_time_loop() @test
+{
+	assert(naked_compile_time() == 6);
+}

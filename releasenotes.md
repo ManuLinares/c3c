@@ -40,6 +40,7 @@
 - Inline asm can use `[&foo + offset]` and `[&foo + index * scale]`. #1927
 - Inline asm validates the size of registers in addresses, and a stack pointer index is swapped with the base when possible. #2463
 - Inline asm can use names with paths.
+- `@naked` functions may only contain asm statements and compile time code.
 
 ### Fixes
 - Compiler runs out of mem for some input to the wide string conversion functions #3721
@@ -140,6 +141,7 @@
 - Inline asm could use the wrong operand for a variable that was both read and written, or written more than once.
 - Inline asm could silently use old values for a changed variable used both by value and by address.
 - Writing to a global in another module or an unwrapped optional in inline asm crashed the compiler.
+- The C backend ignored asm in `$for` and `$foreach` in `@naked` functions.
 
 ### Stdlib changes
 - Add `process::DISCARD`.

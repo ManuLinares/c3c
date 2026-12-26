@@ -616,7 +616,7 @@ void c_emit_function(GenContext *c, Decl *fn)
 		for (AstId current = body ? body->compound_stmt.first_stmt : 0; current;)
 		{
 			Ast *stmt = ast_next(&current);
-			if (stmt->ast_kind == AST_ASM_BLOCK_STMT) c_emit_stmt(c, stmt);
+			if (stmt->ast_kind == AST_ASM_BLOCK_STMT || stmt->ast_kind == AST_CT_COMPOUND_STMT) c_emit_stmt(c, stmt);
 		}
 		PRINT("}\n");
 		if (compiler.build.debug_info != DEBUG_INFO_NONE) PRINT(C_LINE_RESET);

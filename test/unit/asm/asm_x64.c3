@@ -293,6 +293,20 @@ fn void read_by_value_and_address() @test
 	assert(y == 9);
 }
 
+fn int naked_compile_time() @naked @noinline
+{
+	asm { movl $eax, 1; }
+	$for var $i = 2; $i < 4; $i++:
+		asm { addl $eax, ($i); }
+	$endfor
+	asm { ret; }
+}
+
+fn void naked_with_compile_time_loop() @test
+{
+	assert(naked_compile_time() == 6);
+}
+
 module test::inline_asm::other_module;
 
 tlocal int thread_value;

@@ -3579,6 +3579,30 @@ bool sema_analyse_contracts(SemaContext *context, Decl *contract, Expr **require
 	return true;
 }
 
+static bool sema_check_naked_body(SemaContext *context, AstId current)
+{
+	while (current)
+	{
+		Ast *stmt = ast_next(&current);
+		switch (stmt->ast_kind)
+		{
+			case AST_ASM_BLOCK_STMT:
+			case AST_NOP_STMT:
+				continue;
+			case AST_CT_COMPOUND_STMT:
+				if (!sema_check_naked_body(context, stmt->ct_compound_stmt)) return false;
+				continue;
+			case AST_DECLARE_STMT:
+				if (stmt->declare_stmt->var.kind == VARDECL_CONST) continue;
+				break;
+			default:
+				break;
+		}
+		RETURN_SEMA_ERROR(stmt, "'@naked' functions may only contain asm statements.");
+	}
+	return true;
+}
+
 bool sema_analyse_function_body(SemaContext *context, Decl *func, int macro_depth_start)
 {
 	// Stop if it's already poisoned.
@@ -3690,6 +3714,7 @@ bool sema_analyse_function_body(SemaContext *context, Decl *func, int macro_dept
 		}
 NEXT:
 		if (!sema_analyse_compound_statement_no_scope(context, body)) return false;
+		if (is_naked && !sema_check_naked_body(context, body->compound_stmt.first_stmt)) return false;
 		ASSERT_SPAN(func,context->active_scope.depth == 1);
 		if (!context->active_scope.end_jump.active)
 		{

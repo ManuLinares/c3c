@@ -199,6 +199,9 @@ static inline bool sema_check_asm_arg_reg(SemaContext *context, AsmInlineBlock *
 		case ASM_REG_FLOAT:
 			is_valid = (arg_type.float_bits & reg->bits) != 0;
 			break;
+		case ASM_REG_CTRL:
+			is_valid = arg_type.is_ctrl;
+			break;
 		case ASM_REF_FVEC:
 		case ASM_REG_IVEC:
 			is_valid = (arg_type.vec_bits & reg->bits) != 0;
@@ -332,6 +335,7 @@ static inline bool sema_check_asm_var(SemaContext *context, AsmInlineBlock *bloc
 	{
 		type = type_uptr->canonical;
 	}
+	expr->type = type;
 	if (type_is_integer(type))
 	{
 		if (!arg_type.ireg_bits)
@@ -520,6 +524,33 @@ bool sema_analyse_asm_block(SemaContext *context, Ast *stmt)
 	return true;
 }
 
+// The first register decides if an AArch64 instruction is 32 or 64 bits.
+static bool sema_check_asm_aarch64_imm(SemaContext *context, AsmInstruction *instr, Expr **args)
+{
+	if (!args) return true;
+	Expr *first = args[0];
+	switch (first->expr_asm_arg.kind)
+	{
+		case ASM_ARG_REG:
+			if (first->expr_asm_arg.reg.ref->bits != ARG_BITS_32) return true;
+			break;
+		case ASM_ARG_REGVAR:
+		case ASM_ARG_VALUE:
+			if (type_bit_size(type_flatten(first->type)) != 32) return true;
+			break;
+		default:
+			return true;
+	}
+	FOREACH(Expr *, arg, args)
+	{
+		ExprAsmArg *imm = &arg->expr_asm_arg;
+		if (imm->kind != ASM_ARG_INT) continue;
+		if (imm->is_neg ? (int64_t)imm->value >= INT32_MIN : imm->value <= UINT32_MAX) continue;
+		RETURN_SEMA_ERROR(arg, "'%s' expected %s limited to 32 bits.", instr->name, type_quoted_error_string(imm->is_neg ? type_int : type_uint));
+	}
+	return true;
+}
+
 static inline bool sema_analyse_asm_instruction(SemaContext *context, AsmInlineBlock *block, Ast *asm_stmt)
 {
 	AsmInstruction *instr = asm_instr_by_name(asm_stmt->asm_stmt.instruction);
@@ -541,10 +572,9 @@ static inline bool sema_analyse_asm_instruction(SemaContext *context, AsmInlineB
 	{
 		if (!sema_check_asm_arg(context, block, instr, instr->param[i - 1], args[i - 1])) return false;
 	}
+	if (asm_target_is_aarch64() && !sema_check_asm_aarch64_imm(context, instr, args)) return false;
 
 	// Add clobbers
 	sema_add_clobbers(block, &instr->mask);
 	return true;
 }
-
-

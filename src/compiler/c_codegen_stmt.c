@@ -741,6 +741,13 @@ static void c_emit_asm_template(GenContext *c, const char *template)
 		{
 			PRINT("%=");
 		}
+		else if (c_asm_try_consume(&template, "${"))
+		{
+			int len = (int)strspn(template, "0123456789");
+			ASSERT(len && template[len] == ':' && template[len + 2] == '}');
+			PRINTF("%%%c%.*s", template[len + 1], len, template);
+			template += len + 3;
+		}
 		else if (c_asm_try_consume(&template, "$"))
 		{
 			ASSERT(char_is_digit(*template));

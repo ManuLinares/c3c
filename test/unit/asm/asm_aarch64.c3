@@ -1,5 +1,17 @@
 module test::inline_asm::aarch64 @feat(AARCH64);
 
+fn void register_sizes() @test
+{
+	uint x = 0x80000001;
+	uint y;
+	asm
+	{
+		add $w9, x, x;
+		mov y, $w9;
+	}
+	assert(y == 2);
+}
+
 fn void negative_immediate() @test
 {
 	long m;

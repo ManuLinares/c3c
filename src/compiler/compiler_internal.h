@@ -4965,6 +4965,7 @@ INLINE int arg_bits_max(AsmArgBits bits, int limit)
 	if (limit >= 16 && (bits & ARG_BITS_16)) return 16;
 	if (limit >= 12 && (bits & ARG_BITS_12)) return 12;
 	if (limit >= 8 && (bits & ARG_BITS_8)) return 8;
+	if (limit >= 6 && (bits & ARG_BITS_6)) return 6;
 	if (limit >= 5 && (bits & ARG_BITS_5)) return 5;
 	return 0;
 }

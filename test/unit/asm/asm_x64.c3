@@ -1,5 +1,20 @@
 module test::inline_asm::x64 @feat(X86_64);
 
+fn void instruction_slots() @test
+{
+	int d = 10;
+	asm { decl d; }
+	assert(d == 9);
+	int value = 5;
+	asm
+	{
+		movl $eax, 5;
+		movl $ecx, 8;
+		cmpxchgl value, $ecx;
+	}
+	assert(value == 8);
+}
+
 fn void negative_immediate() @test
 {
 	long m = 5;
@@ -43,4 +58,16 @@ fn void store_through_pointer() @test
 {
 	long x = 1;
 	assert(load_before_store(&x, true) == 14 && x == 9);
+}
+
+fn void sign_extended_immediates() @test
+{
+	long x = 5;
+	long y = 5;
+	asm
+	{
+		xorq x, 0xFFFFFFFFFFFFFFFF;
+		orq y, 0xFFFFFFFFFFFFFFF0;
+	}
+	assert(x == -6 && y == -11);
 }

@@ -129,6 +129,9 @@
 - `$$syscall` did not compile on 32-bit x86.
 - Registers overwritten by x64, AArch64 and RISC-V inline asm were in some cases not marked as clobbered.
 - Negative constants in inline asm were passed as unsigned.
+- Several inline asm instructions had the wrong operand sizes, or did not mark operands and registers as changed.
+- AArch64 inline asm used 64 bit registers for 32 bit variables.
+- Constants too large for a 32 bit register in AArch64 inline asm were silently truncated.
 
 ### Stdlib changes
 - Add `process::DISCARD`.

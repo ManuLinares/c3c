@@ -71,6 +71,13 @@ Known issues:
 
 4. clang 23 for AVR, linked with avr-gcc's libgcc: 64-bit double < and <= are wrong, and so are arguments passed on
    the stack on the atmega2560 (not on the atmega1280). Plain C fails the same way; avr-gcc is fine.
+
+5. Inline asm with tcc has several problems, all from tcc itself:
+   - On x86, a value passed in a register does not compile: tcc doesn't know the "l" constraint. We need it for gcc,
+     which may pick the stack pointer for "r".
+   - A thread local used as an operand is silently wrong: tcc accesses the wrong address, or loses the value written.
+   - @naked functions do not compile: tcc ignores the naked attribute, and with a prologue their `ret` would crash.
+   - `${:uid}` in an asm string does not compile: tcc has no `%=`.
 */
 
 static HTable c_decl_name_cache;

@@ -237,7 +237,7 @@ void abort(void);
 #define __C3_INLINE
 #define __C3_NOINLINE
 #define __C3_NORETURN
-#define __C3_NAKED
+#define __C3_NAKED extern int __c3_naked[__c3_naked_is_not_supported_by_this_compiler];
 #define __C3_INTERRUPT(kind) __c3_interrupt_is_not_supported_by_this_compiler
 #define __C3_SECTION_FN(name)
 #define __C3_SECTION_VAR(name)

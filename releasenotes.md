@@ -56,6 +56,8 @@
 - Fix issue for loops, where if the loop was unreachable, code lowering would crash.
 - Race in `Thread.create` on Linux and Android, a detached thread could run with the wrong function or argument.
 - C backend: struct members could clash with C header macros.
+- LLVM: `@init` and `@finalizer` crashed the compiler for AVR.
+- LLVM: `$$compare_exchange` on floating point values crashed the compiler.
 - `@ensure` on macros was only checked when it could be folded at compile time. It is now checked at runtime as well. #2132
 - Fixed incorrect macro `@ensure` contracts (`mem::set`, `mem::set_inline`, `enum_by_name`, `array::concat`, `ease::@clamped`).
 - Rethrow `!` in a macro `@require` was accepted, and in a function `@require` it was only rejected at a call.

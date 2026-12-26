@@ -1120,23 +1120,12 @@ typedef struct
 typedef struct
 {
 	AsmArgKind kind : 8;
-	unsigned short index : 16;
+	unsigned short index : 16; // Index in the operands list in the block
 	AsmOffsetType offset_type : 6;
 	bool neg_offset : 1;
 	bool neg_idx : 1;
-	bool resolved : 1;
 	union
 	{
-		struct {
-			union
-			{
-				const char *name;
-				Decl *ident_decl;
-			};
-			bool copy_output : 1;
-			bool early_clobber : 1;
-			bool is_input : 1;
-		} ident;
 		ExprId expr_id;
 		struct {
 			ExprId base;
@@ -1612,11 +1601,22 @@ typedef struct
 
 typedef struct
 {
+	AsmArgKind kind : 8;       // REGVAR, MEMVAR or VALUE
+	bool is_input : 1;
+	bool is_output : 1;
+	bool early_clobber : 1;
+	bool is_changed : 1;       // The variable is written to, either directly or by address
+	unsigned short number;     // The number in the asm template
+	ExprId expr_id;
+	Decl *decl;                // The variable, NULL for other expressions, including `(foo)` which is a copy
+} AsmOperand;
+
+typedef struct
+{
 	Clobbers clobbers;
 	AstId asm_stmt;
 	Ast **labels;
-	ExprAsmArg **output_vars;
-	ExprAsmArg **input;
+	AsmOperand **operands;
 } AsmInlineBlock;
 
 typedef struct

@@ -39,6 +39,7 @@
 - Introduce `<.FOO>` and make generics de-grouped. `--use-old-generics=yes` re-enables the old behaviour on non-stdlib code.
 - Inline asm can use `[&foo + offset]` and `[&foo + index * scale]`. #1927
 - Inline asm validates the size of registers in addresses, and a stack pointer index is swapped with the base when possible. #2463
+- Inline asm can use names with paths.
 
 ### Fixes
 - Compiler runs out of mem for some input to the wide string conversion functions #3721
@@ -135,6 +136,10 @@
 - AArch64 inline asm used 64 bit registers for 32 bit variables.
 - Constants too large for a 32 bit register in AArch64 inline asm were silently truncated.
 - `[foo - bar]` in inline asm was compiled as `[foo + bar]`.
+- Inline asm was corrupted when an argument contained a runtime check. #2625
+- Inline asm could use the wrong operand for a variable that was both read and written, or written more than once.
+- Inline asm could silently use old values for a changed variable used both by value and by address.
+- Writing to a global in another module or an unwrapped optional in inline asm crashed the compiler.
 
 ### Stdlib changes
 - Add `process::DISCARD`.

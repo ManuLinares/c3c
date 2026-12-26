@@ -1357,115 +1357,116 @@ static void codegen_new_constraint(ClobberList *clobber_list)
 	if (clobber_list->constraint_len) codegen_append_constraints(clobber_list, ",");
 }
 
+typedef struct
+{
+	ClobberList constraints;
+	LLVMTypeRef *param_types;
+	LLVMTypeRef *element_types;
+	LLVMValueRef *args;
+	int param_count;
+} LLVMAsmParams;
+
+static void llvm_add_asm_param(LLVMAsmParams *params, LLVMValueRef value, LLVMTypeRef element_type)
+{
+	int index = params->param_count++;
+	params->param_types[index] = LLVMTypeOf(value);
+	params->element_types[index] = element_type;
+	params->args[index] = value;
+}
+
+static void llvm_add_asm_memory_param(GenContext *c, LLVMAsmParams *params, Decl *decl)
+{
+	BEValue value;
+	llvm_value_set_decl(c, &value, decl);
+	llvm_value_addr(c, &value);
+	llvm_add_asm_param(params, value.value, llvm_get_type(c, value.type));
+}
+
+static void llvm_add_asm_input(GenContext *c, LLVMAsmParams *params, AsmOperand *operand, LLVMValueRef value)
+{
+	Expr *expr = exprptr(operand->expr_id);
+	codegen_new_constraint(&params->constraints);
+	switch (operand->kind)
+	{
+		case ASM_ARG_MEMVAR:
+			codegen_append_constraints(&params->constraints, "*m");
+			llvm_add_asm_memory_param(c, params, operand->decl);
+			return;
+		case ASM_ARG_REGVAR:
+		case ASM_ARG_VALUE:
+			codegen_append_constraints(&params->constraints, operand->is_output ? str_printf("%d", operand->number) : codegen_asm_reg_constraint(expr->type));
+			llvm_add_asm_param(params, value, NULL);
+			return;
+		default:
+			UNREACHABLE_VOID
+	}
+}
+
 static inline void llvm_emit_asm_block_stmt(GenContext *c, Ast *ast)
 {
 	const char *data;
-	scratch_buffer_clear();
-	add_target_clobbers_to_buffer(c);
-	char *clobbers = scratch_buffer_copy();
-	ClobberList clobber_list = { .constraint_len = 0 };
-	LLVMTypeRef param_types[512];
-	LLVMTypeRef pointer_type[512];
-	LLVMValueRef args[512];
-	LLVMTypeRef result_types[512];
-	Decl *result_decls[512];
+	const char *constraints;
+	LLVMAsmParams params = { .param_count = 0 };
+	LLVMTypeRef *result_types = NULL;
+	Decl **result_decls = NULL;
 	int result_count = 0;
-	int param_count = 0;
-	AsmInlineBlock *block = ast->asm_block_stmt.block;
 	if (ast->asm_block_stmt.is_string)
 	{
-		if (ast->asm_block_stmt.is_volatile) clobbers = str_printf("%s%s~{memory}", clobbers, *clobbers ? "," : "");
+		scratch_buffer_clear();
+		add_target_clobbers_to_buffer(c);
+		constraints = scratch_buffer_copy();
+		if (ast->asm_block_stmt.is_volatile) constraints = str_printf("%s%s~{memory}", constraints, *constraints ? "," : "");
 		data = exprptr(ast->asm_block_stmt.asm_string)->const_expr.bytes.ptr;
 	}
 	else
 	{
+		AsmInlineBlock *block = ast->asm_block_stmt.block;
 		data = codegen_create_asm(ast);
-		clobbers = clobber_list.string;
-		FOREACH(ExprAsmArg *,  var, block->output_vars)
+		constraints = params.constraints.string;
+		// An operand is at most passed as both an input and an output.
+		int max_params = vec_size(block->operands) * 2;
+		LLVMValueRef *values = NULL;
+		if (max_params)
 		{
-			codegen_new_constraint(&clobber_list);
-			if (var->kind == ASM_ARG_MEMVAR)
+			params.param_types = MALLOC(sizeof(LLVMTypeRef) * max_params);
+			params.element_types = MALLOC(sizeof(LLVMTypeRef) * max_params);
+			params.args = MALLOC(sizeof(LLVMValueRef) * max_params);
+			values = CALLOC(sizeof(LLVMValueRef) * max_params);
+		}
+		// Evaluate the values in the order they are used.
+		FOREACH(AsmOperand *, operand, block->operands)
+		{
+			if (!operand->is_input || (operand->kind != ASM_ARG_VALUE && operand->kind != ASM_ARG_REGVAR)) continue;
+			BEValue value;
+			llvm_emit_expr(c, &value, exprptr(operand->expr_id));
+			llvm_value_rvalue(c, &value);
+			values[operand->number] = llvm_value_raw(value);
+		}
+		FOREACH(AsmOperand *, output, block->operands)
+		{
+			if (!output->is_output) continue;
+			codegen_new_constraint(&params.constraints);
+			Decl *decl = output->decl;
+			codegen_append_constraints(&params.constraints, output->kind == ASM_ARG_MEMVAR ? "=*m" : output->early_clobber ? "=&" : "=");
+			if (output->kind == ASM_ARG_MEMVAR)
 			{
-				if (var->ident.early_clobber)
-				{
-					codegen_append_constraints(&clobber_list, "=*&m");
-				}
-				else
-				{
-					codegen_append_constraints(&clobber_list, "=*m");
-				}
-				BEValue value;
-				llvm_value_set_decl(c, &value, var->ident.ident_decl);
-				llvm_value_addr(c, &value);
-				value.kind = BE_VALUE;
-				pointer_type[param_count] = llvm_get_type(c, value.type);
-				value.type = type_get_ptr(value.type);
-				llvm_value_rvalue(c, &value);
-				param_types[param_count] = LLVMTypeOf(llvm_value_raw(value));
-				args[param_count++] = llvm_value_raw(value);
+				llvm_add_asm_memory_param(c, &params, decl);
 				continue;
 			}
-			ASSERT(var->kind == ASM_ARG_REGVAR);
-			if (var->ident.early_clobber)
-			{
-				codegen_append_constraints(&clobber_list, "=&r");
-			}
-			else
-			{
-				codegen_append_constraints(&clobber_list, "=r");
-			}
-			Decl *decl = result_decls[result_count] = var->ident.ident_decl;
-			result_types[result_count++] = llvm_get_type(c, decl->type);
+			ASSERT(output->kind == ASM_ARG_REGVAR);
+			codegen_append_constraints(&params.constraints, codegen_asm_reg_constraint(decl->type));
+			vec_add(result_decls, decl);
+			vec_add(result_types, llvm_get_type(c, decl->type));
+			result_count++;
 		}
-
-		FOREACH(ExprAsmArg *, val, block->input)
+		// First the pure inputs, then the inputs of the operands which also are outputs, as they have no number of their own.
+		FOREACH(AsmOperand *, input, block->operands)
 		{
-			BEValue value;
-			codegen_new_constraint(&clobber_list);
-			pointer_type[param_count] = NULL;
-			switch (val->kind)
-			{
-				case ASM_ARG_MEMADDR:
-					llvm_value_set_decl(c, &value, val->ident.ident_decl);
-					llvm_value_addr(c, &value);
-					value.kind = BE_VALUE;
-					pointer_type[param_count] = NULL;
-					value.type = type_get_ptr(value.type);
-					ASSERT(!val->ident.copy_output);
-					codegen_append_constraints(&clobber_list, "r");
-					break;
-				case ASM_ARG_MEMVAR:
-					llvm_value_set_decl(c, &value, val->ident.ident_decl);
-					llvm_value_addr(c, &value);
-					value.kind = BE_VALUE;
-					pointer_type[param_count] = llvm_get_type(c, value.type);
-					value.type = type_get_ptr(value.type);
-					ASSERT(!val->ident.copy_output);
-					codegen_append_constraints(&clobber_list, "*m");
-					break;
-				case ASM_ARG_REGVAR:
-					llvm_value_set_decl(c, &value, val->ident.ident_decl);
-					if (val->ident.copy_output)
-					{
-						char buf[10];
-						snprintf(buf, 10, "%d", val->index);
-						codegen_append_constraints(&clobber_list, buf);
-					}
-					else
-					{
-						codegen_append_constraints(&clobber_list, "r");
-					}
-					break;
-				case ASM_ARG_VALUE:
-					llvm_emit_exprid(c, &value, val->expr_id);
-					codegen_append_constraints(&clobber_list, "r");
-					break;
-				default:
-					TODO
-			}
-			llvm_value_rvalue(c, &value);
-			param_types[param_count] = LLVMTypeOf(llvm_value_raw(value));
-			args[param_count++] = llvm_value_raw(value);
+			if (input->is_input && !input->is_output) llvm_add_asm_input(c, &params, input, values[input->number]);
+		}
+		FOREACH(AsmOperand *, inout, block->operands)
+		{
+			if (inout->is_input && inout->is_output) llvm_add_asm_input(c, &params, inout, values[inout->number]);
 		}
 
 		bool is_aarch64 = asm_target_is_aarch64();
@@ -1478,24 +1479,24 @@ static inline void llvm_emit_asm_block_stmt(GenContext *c, Ast *ast)
 			if (is_aarch64 && i == AARCH64_R29) name = "fp";
 			if (is_aarch64 && i == AARCH64_R30) name = "lr";
 #endif
-			codegen_new_constraint(&clobber_list);
-			codegen_append_constraints(&clobber_list, "~{");
-			codegen_append_constraints(&clobber_list, name);
-			codegen_append_constraints(&clobber_list, "}");
+			codegen_new_constraint(&params.constraints);
+			codegen_append_constraints(&params.constraints, "~{");
+			codegen_append_constraints(&params.constraints, name);
+			codegen_append_constraints(&params.constraints, "}");
 		}
 
 		if (block->clobbers.memory)
 		{
-			codegen_new_constraint(&clobber_list);
-			codegen_append_constraints(&clobber_list, "~{memory}");
+			codegen_new_constraint(&params.constraints);
+			codegen_append_constraints(&params.constraints, "~{memory}");
 		}
 		if (compiler.platform.extra_clobbers)
 		{
-			codegen_new_constraint(&clobber_list);
-			codegen_append_constraints(&clobber_list, compiler.platform.extra_clobbers);
+			codegen_new_constraint(&params.constraints);
+			codegen_append_constraints(&params.constraints, compiler.platform.extra_clobbers);
 		}
 	}
-	DEBUG_LOG("Asm: %s (%s)", data, clobbers);
+	DEBUG_LOG("Asm: %s (%s)", data, constraints);
 	LLVMTypeRef result_type;
 	if (result_count)
 	{
@@ -1505,40 +1506,33 @@ static inline void llvm_emit_asm_block_stmt(GenContext *c, Ast *ast)
 	{
 		result_type = llvm_get_type(c, type_void);
 	}
-	LLVMTypeRef asm_fn_type = LLVMFunctionType(result_type, param_types, param_count, 0);
+	LLVMTypeRef asm_fn_type = LLVMFunctionType(result_type, params.param_types, params.param_count, 0);
 	LLVMValueRef asm_fn = LLVMGetInlineAsm(asm_fn_type,
 										   (char*)data,
 										   strlen(data),
-										   clobbers,
-										   strlen(clobbers),
+										   constraints,
+										   strlen(constraints),
 										   ast->asm_block_stmt.is_volatile,
 										   ast->asm_block_stmt.is_aligned,
 										   LLVMInlineAsmDialectATT,
 										   /* can throw */ false
 										   );
-	LLVMValueRef res = LLVMBuildCall2(c->builder, asm_fn_type, asm_fn, args, param_count, "");
-	for (int i = 0; i < param_count; i++)
+	LLVMValueRef res = LLVMBuildCall2(c->builder, asm_fn_type, asm_fn, params.args, params.param_count, "");
+	for (int i = 0; i < params.param_count; i++)
 	{
-		if (pointer_type[i])
+		if (params.element_types[i])
 		{
-			llvm_attribute_add_call_type(c, res, attribute_id.elementtype, i + 1, pointer_type[i]);
+			llvm_attribute_add_call_type(c, res, attribute_id.elementtype, i + 1, params.element_types[i]);
 		}
-	}
-	if (!result_count) return;
-	if (result_count == 1)
-	{
-		Decl *decl = block->output_vars[0]->ident.ident_decl;
-		llvm_store_decl_raw(c, decl, res);
-		return;
 	}
 	for (int i = 0; i < result_count; i++)
 	{
-		Decl *decl = result_decls[i];
-		LLVMValueRef res_val = LLVMBuildExtractValue(c->builder, res, i, "");
-		llvm_store_decl_raw(c, decl, res_val);
+		LLVMValueRef res_val = result_count == 1 ? res : LLVMBuildExtractValue(c->builder, res, i, "");
+		BEValue result;
+		llvm_value_set_decl(c, &result, result_decls[i]);
+		llvm_store_raw(c, &result, res_val);
 	}
 }
-
 
 static void llvm_emit_expr_stmt(GenContext *c, Ast *ast)
 {

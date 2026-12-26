@@ -103,6 +103,11 @@ INLINE AsmArgType decode_arg_type(const char **desc)
 	if (**desc == 'w')
 	{
 		arg_type.is_write = true;
+		if ((*desc)[1] == '&')
+		{
+			arg_type.is_early_clobber = true;
+			(*desc)++;
+		}
 		ASSERT((*desc)[1] == ':');
 		*desc += 2;
 	}
@@ -378,18 +383,18 @@ static void init_asm_aarch64(PlatformTarget *target)
 	reg_instr(target, "stlr", "r32/r64, w:mem");
 	reg_instr(target, "stlrb", "r32, w:mem");
 	reg_instr(target, "stlrh", "r32, w:mem");
-	reg_instr(target, "stlxp", "r32, r32/r64, r32/r64, w:mem");
-	reg_instr(target, "stlxr", "r32, r32/r64, w:mem");
-	reg_instr(target, "stlxrb", "r32, r32, w:mem");
-	reg_instr(target, "stlxrh", "r32, r32, w:mem");
+	reg_instr(target, "stlxp", "w&:r32, r32/r64, r32/r64, w:mem");
+	reg_instr(target, "stlxr", "w&:r32, r32/r64, w:mem");
+	reg_instr(target, "stlxrb", "w&:r32, r32, w:mem");
+	reg_instr(target, "stlxrh", "w&:r32, r32, w:mem");
 	reg_instr(target, "stp", "r32/r64, r32/r64, w:mem");
 	reg_instr(target, "str", "r32/r64, w:mem");
 	reg_instr(target, "strb", "r32, w:mem");
 	reg_instr(target, "strh", "r32, w:mem");
-	reg_instr(target, "stxp", "r32, r32/r64, r32/r64, w:mem");
-	reg_instr(target, "stxr", "r32, r32/r64, w:mem");
-	reg_instr(target, "stxrb", "r32, r32, w:mem");
-	reg_instr(target, "stxrh", "r32, r32, w:mem");
+	reg_instr(target, "stxp", "w&:r32, r32/r64, r32/r64, w:mem");
+	reg_instr(target, "stxr", "w&:r32, r32/r64, w:mem");
+	reg_instr(target, "stxrb", "w&:r32, r32, w:mem");
+	reg_instr(target, "stxrh", "w&:r32, r32, w:mem");
 	reg_instr(target, "sub", "w:r32/r64, r32/r64, immu12/r32/r64");
 	reg_instr_clob(target, "subs", cc_flag_mask, "w:r32/r64, r32/r64, immu12/r32/r64");
 	reg_instr_clob(target, "svc", clobbers_make_from(cc_flag_mask, AARCH64_R0, AARCH64_R1, -1), "immu16");
@@ -938,6 +943,7 @@ static void arm_arg_to_scratch(AsmArgType type)
 	scratch_buffer_clear();
 	if (type.is_write && !type.is_readwrite) scratch_buffer_append("w");
 	if (type.is_readwrite)  scratch_buffer_append("rw");
+	if (type.is_early_clobber) scratch_buffer_append("&");
 	if (scratch_buffer_len()) scratch_buffer_append(":");
 	bool has_print = false;
 	if (type.imm_arg_ubits)

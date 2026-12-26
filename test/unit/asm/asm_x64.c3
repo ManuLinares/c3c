@@ -1,5 +1,21 @@
 module test::inline_asm::x64 @feat(X86_64);
 
+int global = 10;
+tlocal int thread_local = 20;
+
+fn void rewrite_variable() @test
+{
+	int x;
+	int y;
+	asm
+	{
+		movl x, 4;
+		movl y, 5;
+		movl y, 6;
+	}
+	assert(x == 4 && y == 6);
+}
+
 fn void instruction_slots() @test
 {
 	int d = 10;
@@ -15,6 +31,20 @@ fn void instruction_slots() @test
 	assert(value == 8);
 }
 
+fn void read_modify_write() @test
+{
+	int a = 1;
+	int b = 2;
+	int c;
+	asm
+	{
+		movl [&a], 7;
+		incl [&b];
+		movl c, [&b];
+	}
+	assert(a == 7 && b == 3 && c == 3);
+}
+
 fn void negative_immediate() @test
 {
 	long m = 5;
@@ -22,6 +52,37 @@ fn void negative_immediate() @test
 	assert(m == -2);
 	asm { movq m, -3; }
 	assert(m == -3);
+}
+
+fn void globals() @test
+{
+	int x = 5;
+	asm
+	{
+		addl global, x;
+		movl $eax, x;
+	}
+	asm
+	{
+		addl [&x64::global], 1;
+		movl x, [&global];
+		addl [&thread_local], x;
+	}
+	assert(x == 16 && global == 16 && thread_local == 36);
+}
+
+// The checks on '*ptr' are emitted in the middle of the asm.
+fn void checked_expression() @test
+{
+	long v = 42;
+	long* ptr = &v;
+	long res;
+	asm
+	{
+		movq $rax, (*ptr);
+		movq res, $rax;
+	}
+	assert(res == 42);
 }
 
 fn void addresses() @test
@@ -69,6 +130,9 @@ fn void clobbered_registers() @test
 }
 
 module test::inline_asm::x64_memory @feat(X86_64);
+import test::inline_asm::other_module;
+
+long long_global = 100;
 
 fn long add_five(long a, long b) @noinline => a + b + 5;
 
@@ -84,6 +148,13 @@ fn void store_through_pointer() @test
 {
 	long x = 1;
 	assert(load_before_store(&x, true) == 14 && x == 9);
+}
+
+fn void partial_write() @test
+{
+	int a = 0x11223344;
+	asm { movb [&a], 0x55; }
+	assert(a == 0x11223355);
 }
 
 fn void many_addresses() @test
@@ -117,6 +188,39 @@ fn void many_addresses() @test
 	assert(sum == 210);
 }
 
+fn void evaluation_order() @test
+{
+	int x = 1;
+	int a;
+	int b;
+	asm
+	{
+		movl a, x;
+		movl b, (x++);
+	}
+	assert(a == 1 && b == 1);
+}
+
+fn int increase_parameter(int x) @noinline
+{
+	asm { addl [&x + 0], 1; }
+	return x;
+}
+
+fn int write_parameter(int x) @noinline
+{
+	int* p;
+	asm { movq p, &x; }
+	*p = 9;
+	return x;
+}
+
+fn void parameter_address() @test
+{
+	assert(increase_parameter(5) == 6);
+	assert(write_parameter(5) == 9);
+}
+
 fn void partial_addresses() @test
 {
 	int[4] arr = { 1, 2, 3, 4 };
@@ -142,24 +246,26 @@ fn void sign_extended_immediates() @test
 	assert(x == -6 && y == -11);
 }
 
-fn int increase_parameter(int x) @noinline
+fn void write_unwrapped() @test
 {
-	asm { addl [&x + 0], 1; }
-	return x;
+	int? value = 1;
+	if (catch value) unreachable();
+	asm { movl value, 3; }
+	assert(value == 3);
+	asm { movl other_module::thread_value, 4; movl other_module::value, 5; }
+	assert(other_module::thread_value == 4 && other_module::value == 5);
 }
 
-fn int write_parameter(int x) @noinline
+fn void copied_value() @test
 {
-	int* p;
-	asm { movq p, &x; }
-	*p = 9;
-	return x;
-}
-
-fn void parameter_address() @test
-{
-	assert(increase_parameter(5) == 6);
-	assert(write_parameter(5) == 9);
+	int x = 1;
+	int y;
+	asm
+	{
+		decl x;
+		movl y, (x);
+	}
+	assert(x == 0 && y == 1);
 }
 
 fn void pure_offset() @test
@@ -172,3 +278,22 @@ fn void pure_offset() @test
 	}
 	assert(x == (int[2]) { 3, 5 });
 }
+
+fn void read_by_value_and_address() @test
+{
+	int x = 3;
+	int y;
+	asm
+	{
+		movl $eax, x;
+		addl $eax, [&x];
+		addl $eax, [&x + 0];
+		movl y, $eax;
+	}
+	assert(y == 9);
+}
+
+module test::inline_asm::other_module;
+
+tlocal int thread_value;
+int value = 1;

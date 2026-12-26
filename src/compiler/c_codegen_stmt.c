@@ -788,6 +788,58 @@ static const char *c_get_asm_operand_name(GenContext *c, Decl *decl)
 	return c_intern(str_printf("___var_%d", vid));
 }
 
+
+static void c_append_asm_operand(char **list, const char *constraint, const char *value)
+{
+	*list = str_printf("%s%s\"%s\" (%s)", *list, **list ? ", " : "", constraint, value);
+}
+
+static void c_append_asm_output(GenContext *c, char **list, AsmOperand *operand, const char *mem_constraint)
+{
+	Decl *decl = operand->decl;
+	scratch_buffer_push();
+	scratch_buffer_clear();
+	if (operand->kind == ASM_ARG_MEMVAR)
+	{
+		// The write might be partial or conditional.
+		scratch_buffer_printf("+%s", mem_constraint);
+	}
+	else
+	{
+		scratch_buffer_printf("=%s%s", operand->early_clobber ? "&" : "", codegen_asm_reg_constraint(decl->type));
+	}
+	c_append_asm_operand(list, scratch_buffer_to_string(), c_get_asm_operand_name(c, decl));
+	scratch_buffer_pop();
+	const char *fault_ref = c_decl_fault_ref(c, decl);
+	if (fault_ref) PRINTF("%s = NULL;\n", fault_ref);
+}
+
+static void c_append_asm_input(GenContext *c, char **list, AsmOperand *operand, const char *mem_constraint)
+{
+	Expr *expr = exprptr(operand->expr_id);
+	switch (operand->kind)
+	{
+		case ASM_ARG_MEMVAR:
+			c_append_asm_operand(list, mem_constraint, c_get_asm_operand_name(c, operand->decl));
+			return;
+		case ASM_ARG_REGVAR:
+		case ASM_ARG_VALUE:
+		{
+			CValue value = {0};
+			c_emit_expr(c, &value, expr);
+			c_value_rvalue(c, &value);
+			c_ensure_cvalue_var(c, &value, expr->type);
+			const char *constraint = operand->is_output ? str_printf("%d", operand->number) : codegen_asm_reg_constraint(expr->type);
+			// gcc uses the stack pointer for "r" if it has the same value, "l" is any other register.
+			if (asm_target_is_x86() && str_eq(constraint, "r")) constraint = "l";
+			c_append_asm_operand(list, constraint, str_printf("___var_%d", value.var));
+			return;
+		}
+		default:
+			UNREACHABLE_VOID
+	}
+}
+
 static const char *c_asm_clobber_feature(int index)
 {
 	switch (compiler.platform.arch)
@@ -813,6 +865,7 @@ static const char *c_asm_clobber_feature(int index)
 }
 void c_emit_asm_block_stmt(GenContext *c, Ast *stmt)
 {
+	bool is_aarch64 = asm_target_is_aarch64();
 	bool is_x86 = asm_target_is_x86();
 
 	if (stmt->asm_block_stmt.is_string)
@@ -823,103 +876,29 @@ void c_emit_asm_block_stmt(GenContext *c, Ast *stmt)
 		return;
 	}
 
-
 	AsmInlineBlock *block = stmt->asm_block_stmt.block;
 
-	int out_count                = (block && block->output_vars) ? vec_size(block->output_vars) : 0;
-	const char **out_constraints = NULL;
-	const char **out_names       = NULL;
-	for (int i = 0; i < out_count; i++)
-	{
-		ExprAsmArg *var         = block->output_vars[i];
-		const char *constraint = (var->kind == ASM_ARG_MEMVAR)
-		                             ? (var->ident.early_clobber ? "=&m" : "=m")
-		                             : (var->ident.early_clobber ? "=&r" : "=r");
-		const char *name       = c_get_asm_operand_name(c, var->ident.ident_decl);
-		vec_add(out_constraints, constraint);
-		vec_add(out_names, name);
-		const char *fault_ref  = c_decl_fault_ref(c, var->ident.ident_decl);
-		if (fault_ref) PRINTF("%s = NULL;\n", fault_ref);
-	}
+	// LLVM always uses a plain base register on AArch64.
+	const char *mem_constraint = is_aarch64 ? "Q" : "m";
 
-	int in_count                = (block && block->input) ? vec_size(block->input) : 0;
-	const char **in_constraints = NULL;
-	const char **in_names       = NULL;
-	for (int i = 0; i < in_count; i++)
+	char *outputs = "";
+	char *inputs  = "";
+	// The inputs of operands that are also outputs have no number of their own and go last.
+	char *tied_inputs = "";
+	FOREACH(AsmOperand *, operand, block->operands)
 	{
-		ExprAsmArg *val         = block->input[i];
-		const char *constraint = NULL;
-		const char *name       = NULL;
-		switch (val->kind)
+		if (!operand->is_output)
 		{
-			case ASM_ARG_MEMADDR:
-			{
-				constraint       = "r";
-				const char *base = c_get_asm_operand_name(c, val->ident.ident_decl);
-				name             = c_intern(str_printf("&%s", base));
-				break;
-			}
-			case ASM_ARG_MEMVAR:
-			{
-				constraint = "m";
-				name       = c_get_asm_operand_name(c, val->ident.ident_decl);
-				break;
-			}
-			case ASM_ARG_REGVAR:
-			{
-				if (val->ident.copy_output)
-				{
-					char buf[16];
-					snprintf(buf, sizeof(buf), "%d", val->index);
-					constraint = c_intern(buf);
-				}
-				else
-				{
-					constraint = "r";
-				}
-				name = c_get_asm_operand_name(c, val->ident.ident_decl);
-				break;
-			}
-			case ASM_ARG_VALUE:
-			{
-				CValue eval   = {0};
-				Expr *in_expr = exprptr(val->expr_id);
-				c_emit_expr(c, &eval, in_expr);
-				c_value_rvalue(c, &eval);
-				c_ensure_cvalue_var(c, &eval, in_expr->type);
-				constraint = "r";
-				name       = c_intern(str_printf("___var_%d", eval.var));
-				break;
-			}
-			default:
-				UNREACHABLE_VOID
+			c_append_asm_input(c, &inputs, operand, mem_constraint);
+			continue;
 		}
-		vec_add(in_constraints, constraint);
-		vec_add(in_names, name);
+		if (operand->is_input && operand->kind == ASM_ARG_REGVAR) c_append_asm_input(c, &tied_inputs, operand, mem_constraint);
+		c_append_asm_output(c, &outputs, operand, mem_constraint);
 	}
-
+	if (*tied_inputs) inputs = str_printf("%s%s%s", inputs, *inputs ? ", " : "", tied_inputs);
 
 	c_emit_asm_begin(c, codegen_create_asm(stmt));
-
-	PRINT("\n\t\t: ");
-	for (int i = 0; i < out_count; i++)
-	{
-		if (i > 0)
-		{
-			PRINT(", ");
-		}
-		PRINTF("\"%s\" (%s)", out_constraints[i], out_names[i]);
-	}
-
-	PRINT("\n\t\t: ");
-	for (int i = 0; i < in_count; i++)
-	{
-		if (i > 0)
-		{
-			PRINT(", ");
-		}
-		PRINTF("\"%s\" (%s)", in_constraints[i], in_names[i]);
-	}
+	PRINTF("\n\t\t: %s\n\t\t: %s", outputs, inputs);
 
 	PRINT("\n\t\t: ");
 

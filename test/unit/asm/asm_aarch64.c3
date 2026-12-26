@@ -2,6 +2,29 @@ module test::inline_asm::aarch64 @feat(AARCH64);
 
 int global = 10;
 
+fn void read_modify_write() @test
+{
+	int x;
+	int y;
+	asm
+	{
+		mov x, 4;
+		mov y, 5;
+		mov y, 6;
+	}
+	assert(x == 4 && y == 6);
+	int a = 1;
+	int b = 2;
+	asm
+	{
+		str x, [&a];
+		ldr b, [&a];
+		add b, b, 1;
+		movk y, 0xFFFF;
+	}
+	assert(a == 4 && b == 5 && y == 0xFFFF);
+}
+
 fn void register_sizes() @test
 {
 	uint x = 0x80000001;
@@ -19,6 +42,19 @@ fn void negative_immediate() @test
 	long m;
 	asm { mov m, -3; }
 	assert(m == -3);
+}
+
+fn void checked_expression() @test
+{
+	long v = 42;
+	long* ptr = &v;
+	long res;
+	asm
+	{
+		mov $x9, (*ptr);
+		mov res, $x9;
+	}
+	assert(res == 42);
 }
 
 fn void addresses() @test

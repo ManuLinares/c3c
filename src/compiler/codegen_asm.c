@@ -15,22 +15,30 @@ static void codegen_asm_int(ExprAsmArg *arg)
 	}
 }
 
-// Create an argument that is a reference to an operand
 static void codegen_asm_operand(AsmInlineBlock *block, Expr *expr)
 {
-	ExprAsmArg *arg = &expr->expr_asm_arg;
-	int number = arg->index;
-	// The outputs come first, then the inputs.
-	if (arg->kind == ASM_ARG_VALUE || (arg->ident.is_input && !arg->ident.copy_output)) number += vec_size(block->output_vars);
-	// The default on AArch64 is to use the 64 bit register
-	if (asm_target_is_aarch64() && (arg->kind == ASM_ARG_REGVAR || arg->kind == ASM_ARG_VALUE) && type_bit_size(expr->type) == 32)
+	AsmOperand *operand = block->operands[expr->expr_asm_arg.index];
+	Type *type = type_flatten(exprptr(operand->expr_id)->type);
+	const char *modifier = NULL;
+	switch (compiler.platform.arch)
 	{
-		scratch_buffer_printf("${%d:w}", number);
-		return;
+		case ARCH_TYPE_AARCH64:
+		case ARCH_TYPE_AARCH64_BE:
+			// The default is to use the 64 bit register
+			if ((operand->kind == ASM_ARG_REGVAR || operand->kind == ASM_ARG_VALUE) && type_bit_size(type) == 32) modifier = "w";
+			break;
+		default:
+			break;
 	}
-	scratch_buffer_printf("$%d", number);
+	if (modifier)
+	{
+		scratch_buffer_printf("${%d:%s}", operand->number, modifier);
+	}
+	else
+	{
+		scratch_buffer_printf("$%d", operand->number);
+	}
 }
-
 // A register, or something passed in one
 static void codegen_asm_reg(AsmInlineBlock *block, Expr *expr)
 {
@@ -90,12 +98,13 @@ static void codegen_asm_arg(AsmInlineBlock *block, Expr *expr)
 		case ASM_ARG_VALUE:
 		case ASM_ARG_REGVAR:
 		case ASM_ARG_MEMVAR:
-		case ASM_ARG_MEMADDR:
 			codegen_asm_reg(block, expr);
 			return;
 		case ASM_ARG_ADDR:
 			codegen_asm_address(block, arg);
 			return;
+		case ASM_ARG_MEMADDR:
+			break;
 	}
 	UNREACHABLE_VOID
 }
@@ -126,4 +135,12 @@ const char *codegen_create_asm(Ast *ast)
 		scratch_buffer_append_char('\n');
 	}
 	return scratch_buffer_copy();
+}
+
+
+// The class of register to use for an operand.
+const char *codegen_asm_reg_constraint(Type *type)
+{
+	// Only the first four registers have a low byte on x86.
+	return compiler.platform.arch == ARCH_TYPE_X86 && type_bit_size(type_flatten(type)) == 8 ? "q" : "r";
 }

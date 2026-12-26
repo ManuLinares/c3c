@@ -674,7 +674,7 @@ typedef enum
 	ASM_ARG_REG,     // A register
 	ASM_ARG_ADDR,    // [...]
 	ASM_ARG_REGVAR,  // foo - variable in a register, r/=r/+r
-	ASM_ARG_MEMADDR, // &foo - address to a variable
+	ASM_ARG_MEMADDR, // &foo - address of a variable
 	ASM_ARG_MEMVAR,  // [&foo]
 	ASM_ARG_VALUE,   // -1, (expr), 1, 3.0
 	ASM_ARG_INT,     // Converted from VALUE
